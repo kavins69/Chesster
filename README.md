@@ -66,6 +66,8 @@ npm run dev
 
 Play vs engine on the board, or paste a FEN and ask for the best move. The search runs in the browser (no Python required for the UI).
 
+Each side (You / Opponent) has its own **Algorithm** picker — **Alpha-beta** (default) or plain **Minimax** (no cutoffs, same eval and move generation). Auto play and "Show best move" for a side use that side's choice, so you can pit the two against each other under the same depth and time limits.
+
 ### Deploy (GitHub Pages)
 
 Merges into `main` run [Deploy Pages](.github/workflows/deploy-pages.yml).

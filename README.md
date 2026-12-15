@@ -51,6 +51,21 @@ docker run --rm chesster
 docker run --rm chesster chesster suggest "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1" --time 1000
 ```
 
+### GitHub Container Registry (GHCR)
+
+After the repo is mirrored to GitHub (`kavins69/Chesster`), pushes to `main` publish:
+
+```bash
+docker pull ghcr.io/kavins69/chesster:latest
+docker run --rm ghcr.io/kavins69/chesster:latest
+```
+
+If the package is private, log in first:
+
+```bash
+echo $GH_TOKEN | docker login ghcr.io -u USERNAME --password-stdin
+```
+
 ## Layout
 
 | Path | Role |

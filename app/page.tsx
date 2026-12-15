@@ -8,9 +8,17 @@ import {
   useState,
   useTransition,
 } from "react";
-import { Chess, type Square } from "chess.js";
+import { Chess, type Move, type Square } from "chess.js";
 import { suggestMove, type SuggestResult } from "@/lib/engine";
 import { sideLabel, turnForSide, type SideId } from "@/lib/sidePolicy";
+import {
+  classifyTargets,
+  describeMoveEvent,
+  EVENT_TAG_LABEL,
+  kingSquare,
+  tagsForMove,
+  type LastMoveInfo,
+} from "@/lib/boardMarks";
 import styles from "./page.module.css";
 
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -52,13 +60,20 @@ function applyUci(fen: string, uci: string) {
   return { board, move };
 }
 
+function lastInfoFromMove(after: Chess, move: Move): LastMoveInfo {
+  return {
+    from: move.from,
+    to: move.to,
+    san: move.san,
+    tags: tagsForMove(after, move),
+  };
+}
+
 export default function HomePage() {
   const [fenInput, setFenInput] = useState(START_FEN);
   const [gameFen, setGameFen] = useState(START_FEN);
   const [selected, setSelected] = useState<Square | null>(null);
-  const [lastMove, setLastMove] = useState<{ from: Square; to: Square } | null>(
-    null,
-  );
+  const [lastMove, setLastMove] = useState<LastMoveInfo | null>(null);
   const [hintMove, setHintMove] = useState<{ from: Square; to: Square } | null>(
     null,
   );
@@ -86,12 +101,15 @@ export default function HomePage() {
     }
   }, [gameFen]);
 
-  const legalTargets = useMemo(() => {
-    if (!selected) return new Set<string>();
-    return new Set(
-      game.moves({ square: selected, verbose: true }).map((m) => m.to),
-    );
-  }, [game, selected]);
+  const targets = useMemo(
+    () => classifyTargets(game, selected),
+    [game, selected],
+  );
+
+  const checkedKing = useMemo(() => {
+    if (!game.isCheck()) return null;
+    return kingSquare(game, game.turn());
+  }, [game]);
 
   const search = useCallback(
     (fen: string) =>
@@ -145,7 +163,8 @@ export default function HomePage() {
         const nextFen = next.fen();
         setGameFen(nextFen);
         setFenInput(nextFen);
-        setLastMove({ from: move.from, to: move.to });
+        const info = lastInfoFromMove(next, move);
+        setLastMove(info);
         setSelected(null);
         setHintMove({
           from: data.move.slice(0, 2) as Square,
@@ -155,18 +174,18 @@ export default function HomePage() {
         if (next.isCheckmate()) {
           setStatus(
             side === "you"
-              ? "Checkmate — you (Chesster) win."
-              : "Checkmate — Chesster wins for the opponent.",
+              ? `Checkmate — you (Chesster) win. ${describeMoveEvent(info)}`
+              : `Checkmate — Chesster wins for the opponent. ${describeMoveEvent(info)}`,
           );
           return;
         }
         if (next.isDraw()) {
-          setStatus("Draw.");
+          setStatus(`Draw. ${describeMoveEvent(info)}`);
           return;
         }
 
         setStatus(
-          `Auto play (${sideLabel(side)}): ${data.move}. Stays on until you turn it off.`,
+          `Auto play (${sideLabel(side)}): ${describeMoveEvent(info)}. Stays on until you turn it off.`,
         );
       } catch (err) {
         setResult(null);
@@ -274,7 +293,7 @@ export default function HomePage() {
         setSelected(null);
         return;
       }
-      if (legalTargets.has(sq)) {
+      if (targets.has(sq)) {
         const board = cloneChess(gameFen);
         const move = board.move({
           from: selected,
@@ -286,21 +305,23 @@ export default function HomePage() {
         const nextFen = board.fen();
         setGameFen(nextFen);
         setFenInput(nextFen);
-        setLastMove({ from: move.from, to: move.to });
+        const info = lastInfoFromMove(board, move);
+        setLastMove(info);
         setHintMove(null);
         if (board.isCheckmate()) {
-          setStatus("Checkmate — you win.");
+          setStatus(`Checkmate — you win. ${describeMoveEvent(info)}`);
           setResult(null);
           return;
         }
         if (board.isDraw()) {
-          setStatus("Draw.");
+          setStatus(`Draw. ${describeMoveEvent(info)}`);
           return;
         }
+        const event = describeMoveEvent(info);
         setStatus(
           opponentAutoPlay
-            ? "Move played — opponent Auto play will reply."
-            : "Move played.",
+            ? `${event} — opponent Auto play will reply.`
+            : event,
         );
         return;
       }
@@ -358,7 +379,14 @@ export default function HomePage() {
       <section className={styles.stage} aria-label="Board and controls">
         <div className={styles.boardWrap}>
           <div
-            className={`${styles.board} ${engineThinking ? styles.thinking : ""}`}
+            className={[
+              styles.board,
+              engineThinking ? styles.thinking : "",
+              game.isCheckmate() ? styles.boardMate : "",
+              game.isCheck() && !game.isCheckmate() ? styles.boardCheck : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
             role="grid"
             aria-label="Chessboard"
           >
@@ -368,11 +396,17 @@ export default function HomePage() {
                 const isDark = (fileIdx + rank) % 2 === 0;
                 const piece = game.get(sq);
                 const isSel = selected === sq;
-                const isTarget = legalTargets.has(sq);
+                const targetKind = targets.get(sq);
                 const isLast =
                   lastMove && (lastMove.from === sq || lastMove.to === sq);
+                const isLastCaptureTo =
+                  lastMove &&
+                  lastMove.to === sq &&
+                  (lastMove.tags.includes("capture") ||
+                    lastMove.tags.includes("enpassant"));
                 const isHint =
                   hintMove && (hintMove.from === sq || hintMove.to === sq);
+                const isCheckSq = checkedKing === sq;
                 return (
                   <button
                     key={sq}
@@ -382,14 +416,25 @@ export default function HomePage() {
                       styles.square,
                       isDark ? styles.dark : styles.light,
                       isSel ? styles.selected : "",
-                      isTarget ? styles.target : "",
+                      targetKind === "quiet" ? styles.targetQuiet : "",
+                      targetKind === "capture" ? styles.targetCapture : "",
+                      targetKind === "castle" ? styles.targetCastle : "",
+                      targetKind === "ep" ? styles.targetEp : "",
                       isLast ? styles.last : "",
+                      isLastCaptureTo ? styles.lastCapture : "",
                       isHint ? styles.hint : "",
+                      isCheckSq ? styles.inCheck : "",
                     ]
                       .filter(Boolean)
                       .join(" ")}
                     onClick={() => onSquareClick(sq)}
-                    aria-label={sq}
+                    aria-label={
+                      isCheckSq
+                        ? `${sq} king in check`
+                        : targetKind
+                          ? `${sq} ${targetKind}`
+                          : sq
+                    }
                   >
                     {piece ? (
                       <span
@@ -413,6 +458,58 @@ export default function HomePage() {
               }),
             )}
           </div>
+
+          {lastMove?.tags.length ? (
+            <div className={styles.eventRow} aria-label="Last move events">
+              <span className={styles.eventSan}>{lastMove.san}</span>
+              {lastMove.tags.map((tag) => (
+                <span
+                  key={tag}
+                  className={[
+                    styles.eventChip,
+                    tag === "check" || tag === "checkmate"
+                      ? styles.eventDanger
+                      : "",
+                    tag === "capture" || tag === "enpassant"
+                      ? styles.eventCapture
+                      : "",
+                    tag === "castle" ? styles.eventCastle : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                >
+                  {EVENT_TAG_LABEL[tag]}
+                </span>
+              ))}
+            </div>
+          ) : null}
+
+          <ul className={styles.legend} aria-label="Board legend">
+            <li>
+              <span className={`${styles.swatch} ${styles.swatchQuiet}`} /> Quiet
+              move
+            </li>
+            <li>
+              <span className={`${styles.swatch} ${styles.swatchCapture}`} />{" "}
+              Capture
+            </li>
+            <li>
+              <span className={`${styles.swatch} ${styles.swatchEp}`} /> En
+              passant
+            </li>
+            <li>
+              <span className={`${styles.swatch} ${styles.swatchCastle}`} />{" "}
+              Castle
+            </li>
+            <li>
+              <span className={`${styles.swatch} ${styles.swatchCheck}`} /> Check
+            </li>
+            <li>
+              <span className={`${styles.swatch} ${styles.swatchLast}`} /> Last
+              move
+            </li>
+          </ul>
+
           <p className={styles.status} aria-live="polite">
             {status}
           </p>

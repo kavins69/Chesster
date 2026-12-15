@@ -161,13 +161,13 @@ function pickRandom<T>(items: T[]): T {
 }
 
 /**
- * Book lists are ordered best-first. Prefer the main move most of the time so
- * openings stay strong, while still allowing occasional variety.
+ * Book lists are ordered strongest-first (proven main lines first). Prefer the
+ * main move heavily so openings stay theoretical; rare variety among the rest.
  */
 function pickBookMove(legal: string[]): string {
   if (legal.length === 1) return legal[0]!;
-  // ~75% main line (first entry), otherwise uniform among the rest.
-  if (Math.random() < 0.75) return legal[0]!;
+  // ~90% main line (first entry), otherwise uniform among remaining theory.
+  if (Math.random() < 0.9) return legal[0]!;
   return pickRandom(legal.slice(1));
 }
 

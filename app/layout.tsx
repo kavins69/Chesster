@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Chesster",
-  description: "Classical alpha-beta chess engine — find the next best move.",
+  description: "Chesster — find the next best move.",
 };
 
 export default function RootLayout({

@@ -190,11 +190,9 @@ export default function HomePage() {
   return (
     <main className={styles.shell}>
       <header className={styles.hero}>
-        <p className={styles.eyebrow}>Classical engine · in-browser</p>
         <h1 className={styles.brand}>Chesster</h1>
         <p className={styles.lede}>
-          Play a move or drop a FEN — the alpha-beta brain answers with its best
-          line.
+          Play a move or drop a FEN — Chesster answers with its best line.
         </p>
       </header>
 

@@ -34,6 +34,22 @@ def test_book_suggest_source():
     assert result.nodes == 0
 
 
+def test_book_pick_move_is_random_among_theory():
+    book = OpeningBook()
+    board = chess.Board(START_FEN)
+    moves = book.get_moves(board)
+    assert len(moves) >= 2
+    # Different seeds should be able to pick different curated book moves.
+    a = book.pick_move(board, rng=__import__("random").Random(1))
+    b = book.pick_move(board, rng=__import__("random").Random(2))
+    assert a in moves and b in moves
+    samples = {
+        book.pick_move(board, rng=__import__("random").Random(i)).uci()
+        for i in range(40)
+    }
+    assert len(samples) >= 2
+
+
 def test_illegal_book_line_ignored(tmp_path: Path):
     # Book lists an illegal move for the start position; must fall through / skip
     book_file = tmp_path / "bad.json"

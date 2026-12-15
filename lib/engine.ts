@@ -70,7 +70,17 @@ const PST: Record<string, number[]> = {
 
 const MATE = 30_000;
 const INF = 100_000;
+/** Among non-mate root scores, treat moves within this many cp of best as equal. */
+const NEAR_BEST_CP = 25;
 const BOOK = bookData as Record<string, string[]>;
+
+function pickRandom<T>(items: T[]): T {
+  return items[Math.floor(Math.random() * items.length)]!;
+}
+
+function moveUci(m: Move): string {
+  return `${m.from}${m.to}${m.promotion ?? ""}`;
+}
 
 function sqIndex(square: Square): number {
   const file = square.charCodeAt(0) - 97;
@@ -197,13 +207,16 @@ class Searcher {
     const maxDepth = Math.min(Math.max(1, depthLimit), MAX_DEPTH);
 
     // Depth 1 always completes so we never return empty.
+    let nearBest: Move[] = [];
     {
       let localBest: Move | null = null;
       let localScore = -INF;
+      const scored: { move: Move; score: number }[] = [];
       for (const m of orderedMoves(chess)) {
         chess.move(m);
         const score = -evaluate(chess);
         chess.undo();
+        scored.push({ move: m, score });
         if (score > localScore) {
           localScore = score;
           localBest = m;
@@ -213,6 +226,9 @@ class Searcher {
         bestMove = localBest;
         bestScore = localScore;
         reached = 1;
+        nearBest = scored
+          .filter((s) => s.score >= localScore - NEAR_BEST_CP)
+          .map((s) => s.move);
       }
     }
 
@@ -221,6 +237,7 @@ class Searcher {
         if (this.timedOut()) break;
         let localBest: Move | null = null;
         let localScore = -INF;
+        const scored: { move: Move; score: number }[] = [];
         const moves = orderedMoves(chess);
         if (bestMove) {
           const i = moves.findIndex(
@@ -250,6 +267,7 @@ class Searcher {
             break;
           }
           chess.undo();
+          scored.push({ move: m, score });
           if (score > localScore) {
             localScore = score;
             localBest = m;
@@ -259,6 +277,14 @@ class Searcher {
           bestMove = localBest;
           bestScore = localScore;
           reached = d;
+          // Variety without strength loss: only near-equal non-mate lines.
+          if (Math.abs(localScore) < MATE - 100) {
+            nearBest = scored
+              .filter((s) => s.score >= localScore - NEAR_BEST_CP)
+              .map((s) => s.move);
+          } else {
+            nearBest = [localBest];
+          }
         } else if (localBest && reached < d - 1) {
           // Partial deeper iteration — keep prior completed depth.
         }
@@ -266,6 +292,11 @@ class Searcher {
       }
     } catch {
       // keep last completed iteration
+    }
+
+    if (nearBest.length > 1) {
+      bestMove = pickRandom(nearBest);
+      // Score stays the batch best so UI doesn't report a weaker line as best.
     }
 
     let mate: number | null = null;
@@ -276,9 +307,7 @@ class Searcher {
       mate = -Math.max(1, Math.ceil((MATE + bestScore) / 2));
     }
 
-    const uci = bestMove
-      ? `${bestMove.from}${bestMove.to}${bestMove.promotion ?? ""}`
-      : null;
+    const uci = bestMove ? moveUci(bestMove) : null;
     return {
       move: uci,
       score: bestScore,
@@ -348,6 +377,7 @@ export function suggestMove(
   if (opts.useBook !== false) {
     const entries = BOOK[bookKey(fen)];
     if (entries?.length) {
+      const legal: string[] = [];
       for (const uci of entries) {
         const from = uci.slice(0, 2) as Square;
         const to = uci.slice(2, 4) as Square;
@@ -356,17 +386,23 @@ export function suggestMove(
         const tryMove = chess.move({ from, to, promotion });
         if (tryMove) {
           chess.undo();
-          return {
-            move: uci,
-            score_cp: 15,
-            mate: null,
-            pv: [uci],
-            source: "book",
-            depth: 0,
-            nodes: 0,
-            terminal: null,
-          };
+          legal.push(uci);
         }
+      }
+      // All starter-book moves are curated theory — pick uniformly so autoplay
+      // games diverge without choosing weaker non-book replies.
+      if (legal.length) {
+        const uci = pickRandom(legal);
+        return {
+          move: uci,
+          score_cp: 15,
+          mate: null,
+          pv: [uci],
+          source: "book",
+          depth: 0,
+          nodes: 0,
+          terminal: null,
+        };
       }
     }
   }

@@ -1,7 +1,6 @@
 FROM python:3.12-slim
 
-# Link image to the GitHub repo when published to GHCR
-LABEL org.opencontainers.image.source="https://github.com/kavins69/Chesster"
+LABEL org.opencontainers.image.source="https://cursor.com/codebase/kavin-r/Chesster"
 LABEL org.opencontainers.image.description="Chesster classical alpha-beta chess engine"
 LABEL org.opencontainers.image.licenses="MIT"
 

@@ -80,11 +80,14 @@ class OpeningBook:
         return candidates
 
     def pick_move(self, board: chess.Board, *, rng: random.Random | None = None) -> chess.Move | None:
+        """Prefer the first (main) book move; rarely diversify among the rest."""
         moves = self.get_moves(board)
         if not moves:
             return None
         r = rng or random.Random()
-        return r.choice(moves)
+        if len(moves) == 1 or r.random() < 0.9:
+            return moves[0]
+        return r.choice(moves[1:])
 
     def __bool__(self) -> bool:
         return self.path is not None

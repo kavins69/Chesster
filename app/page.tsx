@@ -407,6 +407,7 @@ export default function HomePage() {
                 const isHint =
                   hintMove && (hintMove.from === sq || hintMove.to === sq);
                 const isCheckSq = checkedKing === sq;
+                const isMateSq = isCheckSq && game.isCheckmate();
                 return (
                   <button
                     key={sq}
@@ -423,17 +424,23 @@ export default function HomePage() {
                       isLast ? styles.last : "",
                       isLastCaptureTo ? styles.lastCapture : "",
                       isHint ? styles.hint : "",
-                      isCheckSq ? styles.inCheck : "",
+                      isMateSq
+                        ? styles.inCheckMate
+                        : isCheckSq
+                          ? styles.inCheck
+                          : "",
                     ]
                       .filter(Boolean)
                       .join(" ")}
                     onClick={() => onSquareClick(sq)}
                     aria-label={
-                      isCheckSq
-                        ? `${sq} king in check`
-                        : targetKind
-                          ? `${sq} ${targetKind}`
-                          : sq
+                      isMateSq
+                        ? `${sq} king checkmated`
+                        : isCheckSq
+                          ? `${sq} king in check`
+                          : targetKind
+                            ? `${sq} ${targetKind}`
+                            : sq
                     }
                   >
                     {piece ? (
@@ -474,6 +481,7 @@ export default function HomePage() {
                       ? styles.eventCapture
                       : "",
                     tag === "castle" ? styles.eventCastle : "",
+                    tag === "promotion" ? styles.eventPromo : "",
                   ]
                     .filter(Boolean)
                     .join(" ")}
@@ -482,12 +490,23 @@ export default function HomePage() {
                 </span>
               ))}
             </div>
+          ) : game.isCheckmate() || game.isCheck() ? (
+            <div className={styles.eventRow} aria-label="Position status">
+              <span
+                className={`${styles.eventChip} ${styles.eventDanger}`}
+              >
+                {game.isCheckmate() ? "Checkmate" : "Check"}
+              </span>
+            </div>
           ) : null}
 
           <ul className={styles.legend} aria-label="Board legend">
             <li>
+              <span className={`${styles.swatch} ${styles.swatchSelect}`} />{" "}
+              Selected
+            </li>
+            <li>
               <span className={`${styles.swatch} ${styles.swatchQuiet}`} /> Quiet
-              move
             </li>
             <li>
               <span className={`${styles.swatch} ${styles.swatchCapture}`} />{" "}
@@ -502,11 +521,15 @@ export default function HomePage() {
               Castle
             </li>
             <li>
-              <span className={`${styles.swatch} ${styles.swatchCheck}`} /> Check
-            </li>
-            <li>
               <span className={`${styles.swatch} ${styles.swatchLast}`} /> Last
               move
+            </li>
+            <li>
+              <span className={`${styles.swatch} ${styles.swatchHint}`} /> Engine
+              hint
+            </li>
+            <li>
+              <span className={`${styles.swatch} ${styles.swatchCheck}`} /> Check
             </li>
           </ul>
 

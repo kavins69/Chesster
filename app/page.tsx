@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState, useTransition } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
 import { Chess, type Square } from "chess.js";
 import { suggestMove, type SuggestResult } from "@/lib/engine";
 import { sideLabel, turnForSide, type SideId } from "@/lib/sidePolicy";
@@ -58,11 +65,17 @@ export default function HomePage() {
   const [engineThinking, setEngineThinking] = useState(false);
   const [result, setResult] = useState<SuggestResult | null>(null);
   const [status, setStatus] = useState(
-    "Your move as White — use Auto play when you want Chesster to move.",
+    "Your move as White — turn on Auto play to let Chesster keep moving for a side.",
   );
+  const [youAutoPlay, setYouAutoPlay] = useState(false);
+  const [opponentAutoPlay, setOpponentAutoPlay] = useState(false);
   const [depth, setDepth] = useState(4);
   const [pending, startTransition] = useTransition();
   const busyRef = useRef(false);
+  const youAutoRef = useRef(youAutoPlay);
+  const opponentAutoRef = useRef(opponentAutoPlay);
+  youAutoRef.current = youAutoPlay;
+  opponentAutoRef.current = opponentAutoPlay;
 
   const game = useMemo(() => {
     try {
@@ -89,30 +102,32 @@ export default function HomePage() {
     [depth],
   );
 
-  const autoPlaySide = useCallback(
-    async (side: SideId) => {
+  const autoPlayEnabledFor = useCallback((side: SideId) => {
+    return side === "you" ? youAutoRef.current : opponentAutoRef.current;
+  }, []);
+
+  const playOneAutoMove = useCallback(
+    async (fen: string, side: SideId) => {
       if (busyRef.current) return;
-      const board = cloneChess(gameFen);
-      if (board.isGameOver()) {
-        setStatus("Game is already over.");
-        return;
-      }
-      if (board.turn() !== turnForSide(side)) {
-        setStatus(
-          `Not ${sideLabel(side).toLowerCase()}'s turn — ${
-            board.turn() === "w" ? "you" : "opponent"
-          } to move.`,
-        );
-        return;
-      }
+      if (!autoPlayEnabledFor(side)) return;
+
+      const board = cloneChess(fen);
+      if (board.isGameOver()) return;
+      if (board.turn() !== turnForSide(side)) return;
 
       busyRef.current = true;
       setEngineThinking(true);
-      setStatus(`Chesster is auto-playing for ${sideLabel(side)}…`);
+      setStatus(`Auto play (${sideLabel(side)}) — Chesster is thinking…`);
       await new Promise((r) => setTimeout(r, 0));
 
       try {
-        const data = search(gameFen);
+        // Re-check: user may have disabled while we yielded.
+        if (!autoPlayEnabledFor(side)) {
+          setStatus(`Auto play off for ${sideLabel(side)}.`);
+          return;
+        }
+
+        const data = search(fen);
         setResult(data);
         if (!data.move) {
           setHintMove(null);
@@ -120,7 +135,7 @@ export default function HomePage() {
           return;
         }
 
-        const { board: next, move } = applyUci(gameFen, data.move);
+        const { board: next, move } = applyUci(fen, data.move);
         if (!move) {
           setStatus("Engine move was illegal.");
           return;
@@ -149,7 +164,9 @@ export default function HomePage() {
           return;
         }
 
-        setStatus(`${sideLabel(side)}: Chesster played ${data.move}.`);
+        setStatus(
+          `Auto play (${sideLabel(side)}): ${data.move}. Stays on until you turn it off.`,
+        );
       } catch (err) {
         setResult(null);
         setHintMove(null);
@@ -159,8 +176,28 @@ export default function HomePage() {
         setEngineThinking(false);
       }
     },
-    [gameFen, search],
+    [autoPlayEnabledFor, search],
   );
+
+  // Keep playing for whichever side has Auto play on, for the whole game.
+  useEffect(() => {
+    if (busyRef.current) return;
+    let board: Chess;
+    try {
+      board = cloneChess(gameFen);
+    } catch {
+      return;
+    }
+    if (board.isGameOver()) return;
+
+    const side: SideId = board.turn() === "w" ? "you" : "opponent";
+    if (!autoPlayEnabledFor(side)) return;
+
+    const t = window.setTimeout(() => {
+      void playOneAutoMove(gameFen, side);
+    }, 30);
+    return () => window.clearTimeout(t);
+  }, [autoPlayEnabledFor, gameFen, playOneAutoMove, youAutoPlay, opponentAutoPlay]);
 
   const showBestForSide = useCallback(
     async (side: SideId) => {
@@ -211,6 +248,14 @@ export default function HomePage() {
 
   const onSquareClick = (sq: Square) => {
     if (engineThinking || game.isGameOver()) return;
+    const side: SideId = game.turn() === "w" ? "you" : "opponent";
+    if (autoPlayEnabledFor(side)) {
+      setStatus(
+        `Auto play is on for ${sideLabel(side)} — turn it off to move manually.`,
+      );
+      return;
+    }
+
     const piece = game.get(sq);
 
     if (selected) {
@@ -241,7 +286,11 @@ export default function HomePage() {
           setStatus("Draw.");
           return;
         }
-        setStatus("Move played — Auto play for the opponent when ready.");
+        setStatus(
+          opponentAutoPlay
+            ? "Move played — opponent Auto play will reply."
+            : "Move played.",
+        );
         return;
       }
     }
@@ -265,7 +314,7 @@ export default function HomePage() {
         setStatus(
           c.isGameOver()
             ? "Loaded a finished position."
-            : "Position loaded — move or use Auto play.",
+            : "Position loaded.",
         );
       } catch {
         setStatus("Invalid FEN.");
@@ -406,46 +455,72 @@ export default function HomePage() {
 
           <div className={styles.panelBlock}>
             <h2 className={styles.panelTitle}>You (White)</h2>
-            <p className={styles.meta}>Only active on your turn</p>
+            <p className={styles.meta}>
+              Auto play stays on for the whole game until you turn it off
+            </p>
             <div className={styles.row}>
               <button
                 type="button"
                 className={styles.btn}
-                disabled={engineThinking || !yourTurn}
+                disabled={engineThinking || !yourTurn || youAutoPlay}
                 onClick={() => void showBestForSide("you")}
               >
                 Show best move
               </button>
               <button
                 type="button"
-                className={styles.btnPrimary}
-                disabled={engineThinking || !yourTurn}
-                onClick={() => void autoPlaySide("you")}
+                className={youAutoPlay ? styles.btnPrimary : styles.btn}
+                aria-pressed={youAutoPlay}
+                disabled={engineThinking}
+                onClick={() => {
+                  setYouAutoPlay((on) => {
+                    const next = !on;
+                    setStatus(
+                      next
+                        ? "Auto play on for you — Chesster will move every White turn until you turn it off."
+                        : "Auto play off for you.",
+                    );
+                    return next;
+                  });
+                }}
               >
-                Auto play
+                {youAutoPlay ? "Auto play on" : "Auto play"}
               </button>
             </div>
           </div>
 
           <div className={styles.panelBlock}>
             <h2 className={styles.panelTitle}>Opponent (Black)</h2>
-            <p className={styles.meta}>Only active on their turn</p>
+            <p className={styles.meta}>
+              Auto play stays on for the whole game until you turn it off
+            </p>
             <div className={styles.row}>
               <button
                 type="button"
                 className={styles.btn}
-                disabled={engineThinking || !opponentTurn}
+                disabled={engineThinking || !opponentTurn || opponentAutoPlay}
                 onClick={() => void showBestForSide("opponent")}
               >
                 Show best move
               </button>
               <button
                 type="button"
-                className={styles.btnPrimary}
-                disabled={engineThinking || !opponentTurn}
-                onClick={() => void autoPlaySide("opponent")}
+                className={opponentAutoPlay ? styles.btnPrimary : styles.btn}
+                aria-pressed={opponentAutoPlay}
+                disabled={engineThinking}
+                onClick={() => {
+                  setOpponentAutoPlay((on) => {
+                    const next = !on;
+                    setStatus(
+                      next
+                        ? "Auto play on for opponent — Chesster will move every Black turn until you turn it off."
+                        : "Auto play off for opponent.",
+                    );
+                    return next;
+                  });
+                }}
               >
-                Auto play
+                {opponentAutoPlay ? "Auto play on" : "Auto play"}
               </button>
             </div>
           </div>

@@ -2,6 +2,8 @@
 
 Classical **alpha-beta** chess engine in pure Python. Given a FEN, it returns the next best move (UCI), score, and principal variation.
 
+**Home (Cursor Origin):** https://cursor.com/codebase/kavin-r/Chesster
+
 ## Features
 
 - Rules via [`python-chess`](https://python-chess.readthedocs.io/)
@@ -10,7 +12,7 @@ Classical **alpha-beta** chess engine in pure Python. Given a FEN, it returns th
 - Transposition table, MVV-LVA / killers / history / promotions move ordering
 - Hand-tuned evaluation (material, PST, mobility, pawns, king safety, rook files, outposts)
 - Opening book (`data/book/starter.json` or Polyglot `.bin`)
-- CLI + library API; Docker / Dev Container / GitHub Actions
+- CLI + library API; Docker / Dev Container (runs fully in Cursor)
 
 ## Install
 
@@ -43,28 +45,18 @@ chesster suggest "<FEN>" --depth 6 --no-book --json
 pytest
 ```
 
-## Docker
+## Docker (in Cursor / local)
 
 ```bash
 docker build -t chesster .
 docker run --rm chesster
 docker run --rm chesster chesster suggest "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1" --time 1000
+docker run --rm chesster pytest
 ```
 
-### GitHub Container Registry (GHCR)
+## Dev Container
 
-After the repo is mirrored to GitHub (`kavins69/Chesster`), pushes to `main` publish:
-
-```bash
-docker pull ghcr.io/kavins69/chesster:latest
-docker run --rm ghcr.io/kavins69/chesster:latest
-```
-
-If the package is private, log in first:
-
-```bash
-echo $GH_TOKEN | docker login ghcr.io -u USERNAME --password-stdin
-```
+Open this Origin repo in Cursor with the included `.devcontainer/` — it builds from the same `Dockerfile`, then use `pytest` / `chesster suggest "..."`.
 
 ## Layout
 

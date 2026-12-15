@@ -60,6 +60,12 @@ class MoveOrderer:
     ) -> int:
         if tt_move is not None and move == tt_move:
             return 1_000_000
+        if move.promotion:
+            promo_bonus = PIECE_VALUES.get(move.promotion, 0)
+            base = 700_000 + promo_bonus
+            if board.is_capture(move):
+                base += self._mvv_lva(board, move)
+            return base
         if board.is_capture(move) or board.is_en_passant(move):
             return 500_000 + self._mvv_lva(board, move)
         if ply < MAX_PLY:

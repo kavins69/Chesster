@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import chess
 
-# Centipawn piece values
+# Centipawn piece values (slightly bishop-preferring; knights soft in endgame via PST)
 PIECE_VALUES = {
     chess.PAWN: 100,
-    chess.KNIGHT: 320,
-    chess.BISHOP: 330,
+    chess.KNIGHT: 325,
+    chess.BISHOP: 335,
     chess.ROOK: 500,
-    chess.QUEEN: 900,
+    chess.QUEEN: 975,
     chess.KING: 0,
 }
 
@@ -106,11 +106,21 @@ _PST = {
 _PHASE_MAX = 4 * PIECE_VALUES[chess.KNIGHT] + 4 * PIECE_VALUES[chess.BISHOP] + 4 * PIECE_VALUES[chess.ROOK] + 2 * PIECE_VALUES[chess.QUEEN]
 
 MOBILITY_WEIGHT = 2
-DOUBLED_PAWN_PENALTY = 12
-ISOLATED_PAWN_PENALTY = 10
-PASSED_PAWN_BONUS = [0, 10, 20, 35, 55, 80, 120, 0]
+DOUBLED_PAWN_PENALTY = 14
+ISOLATED_PAWN_PENALTY = 12
+BACKWARD_PAWN_PENALTY = 8
+PASSED_PAWN_BONUS = [0, 10, 20, 40, 65, 100, 150, 0]
+CONNECTED_PASSED_BONUS = 18
+BISHOP_PAIR_BONUS = 35
+ROOK_OPEN_FILE = 22
+ROOK_SEMI_OPEN_FILE = 12
+ROOK_ON_7TH = 20
+KNIGHT_OUTPOST = 18
+TEMPO_BONUS = 10
+KING_PAWN_SHIELD = 8
+KING_OPEN_FILE_PENALTY = 16
 KING_ATTACK_UNIT = {chess.KNIGHT: 2, chess.BISHOP: 2, chess.ROOK: 3, chess.QUEEN: 5}
-KING_SAFETY_WEIGHT = 8
+KING_SAFETY_WEIGHT = 10
 
 
 def _pst_value(piece_type: chess.PieceType, square: chess.Square, color: chess.Color) -> int:
@@ -164,6 +174,22 @@ def _pawn_structure(board: chess.Board, color: chess.Color) -> int:
         if isolated:
             score -= ISOLATED_PAWN_PENALTY
 
+        # Backward: no friendly pawn support behind on adjacent files, enemy controls stop
+        support_rank = r - 1 if color == chess.WHITE else r + 1
+        has_support = False
+        if 0 <= support_rank < 8:
+            for df in (-1, 1):
+                nf = f + df
+                if 0 <= nf < 8 and chess.square(nf, support_rank) in pawns:
+                    has_support = True
+                    break
+        if not isolated and not has_support:
+            stop = r + 1 if color == chess.WHITE else r - 1
+            if 0 <= stop < 8:
+                stop_sq = chess.square(f, stop)
+                if board.is_attacked_by(not color, stop_sq) and not board.is_attacked_by(color, stop_sq):
+                    score -= BACKWARD_PAWN_PENALTY
+
         # Passed pawn: no enemy pawn on same/adjacent files ahead
         ahead = range(r + 1, 8) if color == chess.WHITE else range(0, r)
         passed = True
@@ -179,10 +205,19 @@ def _pawn_structure(board: chess.Board, color: chess.Color) -> int:
         if passed:
             advance = r if color == chess.WHITE else 7 - r
             score += PASSED_PAWN_BONUS[advance]
+            # Connected passed: friendly pawn on adjacent file nearby
+            for df in (-1, 1):
+                nf = f + df
+                if 0 <= nf < 8:
+                    for dr in (-1, 0, 1):
+                        nr = r + dr
+                        if 0 <= nr < 8 and chess.square(nf, nr) in pawns:
+                            score += CONNECTED_PASSED_BONUS
+                            break
     return score
 
 
-def _king_safety(board: chess.Board, color: chess.Color) -> int:
+def _king_safety(board: chess.Board, color: chess.Color, phase: float) -> int:
     king_sq = board.king(color)
     if king_sq is None:
         return 0
@@ -204,7 +239,32 @@ def _king_safety(board: chess.Board, color: chess.Color) -> int:
                 if piece is None:
                     continue
                 attack_score += KING_ATTACK_UNIT.get(piece.piece_type, 0)
-    return -attack_score * KING_SAFETY_WEIGHT
+
+    safety = -attack_score * KING_SAFETY_WEIGHT
+
+    # Pawn shield / open files in front of king (middlegame-weighted)
+    if phase > 0.25:
+        kf = _file_of(king_sq)
+        kr = _rank_of(king_sq)
+        shield = 0
+        for df in (-1, 0, 1):
+            f = kf + df
+            if not (0 <= f < 8):
+                continue
+            friendly_on_file = False
+            for r in range(8):
+                sq = chess.square(f, r)
+                piece = board.piece_at(sq)
+                if piece and piece.piece_type == chess.PAWN and piece.color == color:
+                    friendly_on_file = True
+                    # Prefer pawns one or two ranks in front of the king
+                    ahead = (r - kr) if color == chess.WHITE else (kr - r)
+                    if ahead in (1, 2):
+                        shield += KING_PAWN_SHIELD
+            if not friendly_on_file:
+                safety -= int(KING_OPEN_FILE_PENALTY * phase)
+        safety += int(shield * phase)
+    return safety
 
 
 def _mobility(board: chess.Board, color: chess.Color) -> int:
@@ -214,6 +274,52 @@ def _mobility(board: chess.Board, color: chess.Color) -> int:
         for sq in board.pieces(pt, color):
             count += len(board.attacks(sq))
     return count * MOBILITY_WEIGHT
+
+
+def _rook_features(board: chess.Board, color: chess.Color) -> int:
+    score = 0
+    own_pawns = board.pieces(chess.PAWN, color)
+    enemy_pawns = board.pieces(chess.PAWN, not color)
+    seventh = 6 if color == chess.WHITE else 1
+    for sq in board.pieces(chess.ROOK, color):
+        f = _file_of(sq)
+        own_on_file = any(_file_of(p) == f for p in own_pawns)
+        enemy_on_file = any(_file_of(p) == f for p in enemy_pawns)
+        if not own_on_file and not enemy_on_file:
+            score += ROOK_OPEN_FILE
+        elif not own_on_file and enemy_on_file:
+            score += ROOK_SEMI_OPEN_FILE
+        if _rank_of(sq) == seventh:
+            score += ROOK_ON_7TH
+    return score
+
+
+def _knight_outposts(board: chess.Board, color: chess.Color) -> int:
+    score = 0
+    enemy_pawns = board.pieces(chess.PAWN, not color)
+    for sq in board.pieces(chess.KNIGHT, color):
+        r = _rank_of(sq)
+        f = _file_of(sq)
+        # Outpost ranks: 4-6 for white, 3-1 for black (ranks 3-5 / 4-6 in 0-index)
+        if color == chess.WHITE and r < 3:
+            continue
+        if color == chess.BLACK and r > 4:
+            continue
+        # Cannot be attacked by enemy pawns
+        pawn_attacked = False
+        attack_rank = r + 1 if color == chess.BLACK else r - 1
+        if 0 <= attack_rank < 8:
+            for df in (-1, 1):
+                af = f + df
+                if 0 <= af < 8 and chess.square(af, attack_rank) in enemy_pawns:
+                    pawn_attacked = True
+                    break
+        if not pawn_attacked:
+            # Prefer advanced outposts
+            advance = r if color == chess.WHITE else 7 - r
+            if advance >= 3:
+                score += KNIGHT_OUTPOST + (advance - 3) * 4
+    return score
 
 
 def evaluate(board: chess.Board) -> int:
@@ -230,7 +336,7 @@ def evaluate(board: chess.Board) -> int:
     white_score = 0
     black_score = 0
 
-    for color, bucket in ((chess.WHITE, "w"), (chess.BLACK, "b")):
+    for color in (chess.WHITE, chess.BLACK):
         score = 0
         for pt, value in PIECE_VALUES.items():
             if pt == chess.KING:
@@ -244,17 +350,21 @@ def evaluate(board: chess.Board) -> int:
             score += _king_pst(king_sq, color, phase)
         score += _pawn_structure(board, color)
         score += _mobility(board, color)
-        score += _king_safety(board, color)
+        score += _king_safety(board, color, phase)
+        score += _rook_features(board, color)
+        score += _knight_outposts(board, color)
         if color == chess.WHITE:
             white_score = score
         else:
             black_score = score
 
-    # Bishop pair
     if len(board.pieces(chess.BISHOP, chess.WHITE)) >= 2:
-        white_score += 30
+        white_score += BISHOP_PAIR_BONUS
     if len(board.pieces(chess.BISHOP, chess.BLACK)) >= 2:
-        black_score += 30
+        black_score += BISHOP_PAIR_BONUS
 
     absolute = white_score - black_score
+    # Small tempo: side to move gets a nudge (helps move ordering / shallow search)
+    stm = TEMPO_BONUS
+    absolute = absolute + stm if board.turn == chess.WHITE else absolute - stm
     return absolute if board.turn == chess.WHITE else -absolute

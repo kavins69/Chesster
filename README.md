@@ -68,6 +68,16 @@ npm run dev
 
 Play vs engine on the board, or paste a FEN and ask for the best move.
 
+## Publish (Cursor App)
+
+Merges into `main` on GitHub run [Publish Cursor App](.github/workflows/publish-cursor-app.yml), which starts a Cursor Cloud Agent to republish https://chesster.apps.grok.bot.
+
+1. Create an API key at [Cursor Dashboard → Integrations](https://cursor.com/dashboard?tab=integrations).
+2. Add it as repository secret `CURSOR_API_KEY` on https://github.com/kavins69/Chesster (Settings → Secrets and variables → Actions).
+3. Merge a PR into `main`, or run the workflow manually (Actions → Publish Cursor App → Run workflow).
+
+Alternative (no GitHub secret): create a [Cursor Automation](https://cursor.com/automations/new) on `kavins69/Chesster` with trigger **Source control: PR merged** (or **Push to branch** `main`) and prompt from `.cursor/publish-app.md`.
+
 ## Dev Container
 
 Open this Origin repo in Cursor with the included `.devcontainer/` — it builds from the same `Dockerfile`, then use `pytest` / `chesster suggest "..."`.

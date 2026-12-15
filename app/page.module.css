@@ -192,10 +192,16 @@
 }
 
 .label {
+  display: block;
+  margin: 0.85rem 0 0.35rem;
   font-size: 0.78rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--ink-soft);
+}
+
+.panelBlock > .label:first-child {
+  margin-top: 0;
 }
 
 .fen {

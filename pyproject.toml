@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chesster"
+version = "0.1.0"
+description = "Classical alpha-beta chess engine — best-move suggestion from FEN"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Chesster" }]
+dependencies = [
+    "chess>=1.10.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4",
+    "pytest-timeout>=2.2",
+]
+
+[project.scripts]
+chesster = "chesster.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["chesster*"]
+
+[tool.setuptools.package-data]
+chesster = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+timeout = 30
+addopts = "-q"

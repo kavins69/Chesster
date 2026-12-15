@@ -12,12 +12,16 @@ export type SuggestResult = {
   terminal: string | null;
 };
 
+export const MAX_DEPTH = 4;
+export const MAX_TIME_MS = 2500;
+export const DEFAULT_TIME_MS = 900;
+
 const PIECE_VALUES: Record<string, number> = {
   p: 100,
-  n: 325,
-  b: 335,
+  n: 320,
+  b: 330,
   r: 500,
-  q: 975,
+  q: 900,
   k: 0,
 };
 
@@ -78,6 +82,7 @@ function mirrorIndex(i: number): number {
   return i ^ 56;
 }
 
+/** Fast static eval — no move generation (mobility is too slow in JS). */
 function evaluate(chess: Chess): number {
   const turn = chess.turn();
   let score = 0;
@@ -93,20 +98,21 @@ function evaluate(chess: Chess): number {
       score += piece.color === "w" ? val : -val;
     }
   }
-  score += chess.moves().length * 2 * (turn === "w" ? 1 : -1);
   return turn === "w" ? score : -score;
 }
 
 function moveScore(m: Move): number {
   let s = 0;
-  if (m.captured) s += 10 * (PIECE_VALUES[m.captured] ?? 0) - (PIECE_VALUES[m.piece] ?? 0);
+  if (m.captured) {
+    s += 10 * (PIECE_VALUES[m.captured] ?? 0) - (PIECE_VALUES[m.piece] ?? 0);
+  }
   if (m.promotion) s += PIECE_VALUES[m.promotion] ?? 0;
   return s;
 }
 
 function orderedMoves(chess: Chess, capturesOnly = false): Move[] {
   const moves = capturesOnly
-    ? chess.moves({ verbose: true }).filter((m) => m.captured || m.flags.includes("c"))
+    ? chess.moves({ verbose: true }).filter((m) => Boolean(m.captured))
     : chess.moves({ verbose: true });
   return moves.sort((a, b) => moveScore(b) - moveScore(a));
 }
@@ -114,24 +120,27 @@ function orderedMoves(chess: Chess, capturesOnly = false): Move[] {
 class Searcher {
   nodes = 0;
   private deadline = 0;
-  private stop = false;
+
+  private timedOut(): boolean {
+    return Date.now() >= this.deadline;
+  }
 
   private checkTime() {
-    if ((this.nodes & 2047) === 0 && Date.now() >= this.deadline) {
-      this.stop = true;
+    if ((this.nodes & 255) === 0 && this.timedOut()) {
       throw new Error("timeout");
     }
   }
 
-  quiesce(chess: Chess, alpha: number, beta: number): number {
+  quiesce(chess: Chess, alpha: number, beta: number, qDepth: number): number {
     this.nodes++;
     this.checkTime();
     const stand = evaluate(chess);
+    if (qDepth <= 0) return stand;
     if (stand >= beta) return beta;
     if (stand > alpha) alpha = stand;
     for (const m of orderedMoves(chess, true)) {
       chess.move(m);
-      const score = -this.quiesce(chess, -beta, -alpha);
+      const score = -this.quiesce(chess, -beta, -alpha, qDepth - 1);
       chess.undo();
       if (score >= beta) return beta;
       if (score > alpha) alpha = score;
@@ -150,12 +159,12 @@ class Searcher {
     this.checkTime();
     if (chess.isCheckmate()) return -MATE + ply;
     if (chess.isDraw()) return 0;
-    if (depth <= 0) return this.quiesce(chess, alpha, beta);
+    if (depth <= 0) return this.quiesce(chess, alpha, beta, 3);
 
-    let best = -INF;
     const moves = orderedMoves(chess);
     if (moves.length === 0) return chess.isCheck() ? -MATE + ply : 0;
 
+    let best = -INF;
     for (const m of moves) {
       chess.move(m);
       const score = -this.alphabeta(chess, depth - 1, -beta, -alpha, ply + 1);
@@ -169,48 +178,90 @@ class Searcher {
 
   search(
     fen: string,
-    depthLimit: number | null,
+    depthLimit: number,
     timeMs: number,
-  ): { move: string | null; score: number; depth: number; pv: string[]; mate: number | null } {
+  ): {
+    move: string | null;
+    score: number;
+    depth: number;
+    pv: string[];
+    mate: number | null;
+  } {
     const chess = new Chess(fen);
     this.nodes = 0;
-    this.stop = false;
     this.deadline = Date.now() + timeMs;
 
     let bestMove: Move | null = null;
     let bestScore = 0;
     let reached = 0;
-    const maxDepth = depthLimit ?? 64;
+    const maxDepth = Math.min(Math.max(1, depthLimit), MAX_DEPTH);
+
+    // Depth 1 always completes so we never return empty.
+    {
+      let localBest: Move | null = null;
+      let localScore = -INF;
+      for (const m of orderedMoves(chess)) {
+        chess.move(m);
+        const score = -evaluate(chess);
+        chess.undo();
+        if (score > localScore) {
+          localScore = score;
+          localBest = m;
+        }
+      }
+      if (localBest) {
+        bestMove = localBest;
+        bestScore = localScore;
+        reached = 1;
+      }
+    }
 
     try {
-      for (let d = 1; d <= maxDepth; d++) {
+      for (let d = 2; d <= maxDepth; d++) {
+        if (this.timedOut()) break;
         let localBest: Move | null = null;
         let localScore = -INF;
         const moves = orderedMoves(chess);
         if (bestMove) {
           const i = moves.findIndex(
-            (m) => m.from === bestMove!.from && m.to === bestMove!.to && m.promotion === bestMove!.promotion,
+            (m) =>
+              m.from === bestMove!.from &&
+              m.to === bestMove!.to &&
+              m.promotion === bestMove!.promotion,
           );
           if (i > 0) {
             const [bm] = moves.splice(i, 1);
             moves.unshift(bm);
           }
         }
+        let aborted = false;
         for (const m of moves) {
+          if (this.timedOut()) {
+            aborted = true;
+            break;
+          }
           chess.move(m);
-          const score = -this.alphabeta(chess, d - 1, -INF, INF, 1);
+          let score: number;
+          try {
+            score = -this.alphabeta(chess, d - 1, -INF, INF, 1);
+          } catch {
+            chess.undo();
+            aborted = true;
+            break;
+          }
           chess.undo();
           if (score > localScore) {
             localScore = score;
             localBest = m;
           }
         }
-        if (localBest) {
+        if (localBest && !aborted) {
           bestMove = localBest;
           bestScore = localScore;
           reached = d;
+        } else if (localBest && reached < d - 1) {
+          // Partial deeper iteration — keep prior completed depth.
         }
-        if (depthLimit != null && d >= depthLimit) break;
         if (Math.abs(bestScore) >= MATE - 100) break;
       }
     } catch {
@@ -218,8 +269,12 @@ class Searcher {
     }
 
     let mate: number | null = null;
-    if (bestScore >= MATE - 100) mate = Math.max(1, Math.ceil((MATE - bestScore) / 2));
-    if (bestScore <= -MATE + 100) mate = -Math.max(1, Math.ceil((MATE + bestScore) / 2));
+    if (bestScore >= MATE - 100) {
+      mate = Math.max(1, Math.ceil((MATE - bestScore) / 2));
+    }
+    if (bestScore <= -MATE + 100) {
+      mate = -Math.max(1, Math.ceil((MATE + bestScore) / 2));
+    }
 
     const uci = bestMove
       ? `${bestMove.from}${bestMove.to}${bestMove.promotion ?? ""}`
@@ -248,14 +303,26 @@ function terminalReason(chess: Chess): string | null {
   return null;
 }
 
+function clampDepth(depth: number | null | undefined): number | null {
+  if (depth == null || !Number.isFinite(depth)) return null;
+  const d = Math.floor(depth);
+  if (d <= 0) throw new Error("depth must be a positive integer");
+  return Math.min(d, MAX_DEPTH);
+}
+
+function clampTime(timeMs: number | null | undefined): number {
+  const t =
+    timeMs == null || !Number.isFinite(timeMs) ? DEFAULT_TIME_MS : Math.floor(timeMs);
+  if (t <= 0) throw new Error("time_ms must be a positive integer");
+  return Math.min(t, MAX_TIME_MS);
+}
+
 export function suggestMove(
   fen: string,
   opts: { timeMs?: number | null; depth?: number | null; useBook?: boolean } = {},
 ): SuggestResult {
-  const depth = opts.depth ?? null;
-  const timeMs = opts.timeMs ?? 2000;
-  if (depth != null && depth <= 0) throw new Error("depth must be a positive integer");
-  if (depth == null && timeMs <= 0) throw new Error("time_ms must be a positive integer");
+  const depth = clampDepth(opts.depth);
+  const timeMs = clampTime(opts.timeMs ?? DEFAULT_TIME_MS);
 
   let chess: Chess;
   try {
@@ -284,7 +351,8 @@ export function suggestMove(
       for (const uci of entries) {
         const from = uci.slice(0, 2) as Square;
         const to = uci.slice(2, 4) as Square;
-        const promotion = (uci[4] as "q" | "r" | "b" | "n" | undefined) || undefined;
+        const promotion =
+          (uci[4] as "q" | "r" | "b" | "n" | undefined) || undefined;
         const tryMove = chess.move({ from, to, promotion });
         if (tryMove) {
           chess.undo();
@@ -304,11 +372,7 @@ export function suggestMove(
   }
 
   const searcher = new Searcher();
-  const result = searcher.search(
-    fen,
-    depth,
-    depth != null ? 60_000 : timeMs,
-  );
+  const result = searcher.search(fen, depth ?? MAX_DEPTH, timeMs);
   return {
     move: result.move,
     score_cp: result.score,

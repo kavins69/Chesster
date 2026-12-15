@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { suggestMove } from "@/lib/engine";
+import {
+  DEFAULT_TIME_MS,
+  MAX_DEPTH,
+  MAX_TIME_MS,
+  suggestMove,
+} from "@/lib/engine";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -24,19 +29,23 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "fen is required" }, { status: 400 });
   }
 
-  const depth =
-    body.depth != null && Number.isFinite(body.depth) && body.depth > 0
-      ? Math.floor(body.depth)
-      : null;
-  const timeMs =
-    body.timeMs != null && Number.isFinite(body.timeMs) && body.timeMs > 0
-      ? Math.floor(body.timeMs)
-      : 800;
+  let depth: number | null = null;
+  if (body.depth != null && Number.isFinite(body.depth)) {
+    depth = Math.min(Math.max(1, Math.floor(body.depth)), MAX_DEPTH);
+  }
+
+  let timeMs = DEFAULT_TIME_MS;
+  if (body.timeMs != null && Number.isFinite(body.timeMs)) {
+    timeMs = Math.min(Math.max(1, Math.floor(body.timeMs)), MAX_TIME_MS);
+  } else if (depth != null) {
+    // Depth requests still get a hard wall-clock budget so serverless never hangs.
+    timeMs = Math.min(400 + depth * 500, MAX_TIME_MS);
+  }
 
   try {
     const data = suggestMove(fen, {
       depth,
-      timeMs: depth != null ? null : timeMs,
+      timeMs,
       useBook: body.useBook !== false,
     });
     return NextResponse.json(data);

@@ -85,6 +85,7 @@ export default function HomePage() {
           body: JSON.stringify({
             fen,
             depth,
+            timeMs: 400 + depth * 450,
             useBook: true,
           }),
         });

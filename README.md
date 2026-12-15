@@ -72,6 +72,12 @@ Merges into `main` run [Deploy Pages](.github/workflows/deploy-pages.yml).
 
 One-time repo setup: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
 
+## How it works (theory)
+
+Plain-language + math walkthroughs of search, eval, and pruning:
+
+**[docs/Chessters-Theory/](docs/Chessters-Theory/)** — start with the [high-level overview](docs/Chessters-Theory/01-high-level.md).
+
 ## Dev Container
 
 Open this repo in Cursor/VS Code with `.devcontainer/` — it builds from the same `Dockerfile`, then use `pytest` / `chesster suggest "..."`.
@@ -91,4 +97,5 @@ Open this repo in Cursor/VS Code with `.devcontainer/` — it builds from the sa
 | `lib/engine.ts` | In-browser TypeScript engine for the web app |
 | `app/` | Next.js UI (static export) |
 | `data/book/` | Starter opening book |
+| `docs/Chessters-Theory/` | High-level + mathematical engine explainers |
 | `docs/superpowers/specs/` | Design specification |

@@ -84,3 +84,5 @@ Open this Origin repo in Cursor with the included `.devcontainer/` — it builds
 | `chesster/cli.py` | CLI |
 | `data/book/` | Starter opening book |
 | `docs/superpowers/specs/` | Design specification |
+
+<!-- cursor-app-publish-refresh -->

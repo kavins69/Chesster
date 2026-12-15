@@ -1,12 +1,22 @@
 import { Chess, type Move, type Square } from "chess.js";
 import bookData from "../data/book/starter.json";
 
+export type SearchAlgorithm = "alphabeta" | "minimax";
+
+export const DEFAULT_ALGORITHM: SearchAlgorithm = "alphabeta";
+
+export const ALGORITHM_LABEL: Record<SearchAlgorithm, string> = {
+  alphabeta: "Alpha-beta",
+  minimax: "Minimax",
+};
+
 export type SuggestResult = {
   move: string | null;
   score_cp: number;
   mate: number | null;
   pv: string[];
   source: "book" | "search";
+  algorithm: SearchAlgorithm;
   depth: number;
   nodes: number;
   terminal: string | null;
@@ -72,6 +82,8 @@ const MATE = 30_000;
 const INF = 100_000;
 /** Among non-mate root scores, treat moves within this many cp of best as equal. */
 const NEAR_BEST_CP = 25;
+/** Minimax has no cutoffs, so its capture extension is kept shallow to stay inside the time budget. */
+const MINIMAX_QDEPTH = 2;
 const BOOK = bookData as Record<string, string[]>;
 
 function pickRandom<T>(items: T[]): T {
@@ -186,10 +198,47 @@ class Searcher {
     return best;
   }
 
+  /** Capture-only extension scored by full minimax: stand pat or best capture, no cutoffs. */
+  quiesceMinimax(chess: Chess, qDepth: number): number {
+    this.nodes++;
+    this.checkTime();
+    let best = evaluate(chess);
+    if (qDepth <= 0) return best;
+    for (const m of orderedMoves(chess, true)) {
+      chess.move(m);
+      const score = -this.quiesceMinimax(chess, qDepth - 1);
+      chess.undo();
+      if (score > best) best = score;
+    }
+    return best;
+  }
+
+  /** Plain negamax minimax: every child is searched, nothing is pruned. */
+  minimax(chess: Chess, depth: number, ply: number): number {
+    this.nodes++;
+    this.checkTime();
+    if (chess.isCheckmate()) return -MATE + ply;
+    if (chess.isDraw()) return 0;
+    if (depth <= 0) return this.quiesceMinimax(chess, MINIMAX_QDEPTH);
+
+    const moves = orderedMoves(chess);
+    if (moves.length === 0) return chess.isCheck() ? -MATE + ply : 0;
+
+    let best = -INF;
+    for (const m of moves) {
+      chess.move(m);
+      const score = -this.minimax(chess, depth - 1, ply + 1);
+      chess.undo();
+      if (score > best) best = score;
+    }
+    return best;
+  }
+
   search(
     fen: string,
     depthLimit: number,
     timeMs: number,
+    algorithm: SearchAlgorithm = DEFAULT_ALGORITHM,
   ): {
     move: string | null;
     score: number;
@@ -260,7 +309,10 @@ class Searcher {
           chess.move(m);
           let score: number;
           try {
-            score = -this.alphabeta(chess, d - 1, -INF, INF, 1);
+            score =
+              algorithm === "minimax"
+                ? -this.minimax(chess, d - 1, 1)
+                : -this.alphabeta(chess, d - 1, -INF, INF, 1);
           } catch {
             chess.undo();
             aborted = true;
@@ -348,9 +400,16 @@ function clampTime(timeMs: number | null | undefined): number {
 
 export function suggestMove(
   fen: string,
-  opts: { timeMs?: number | null; depth?: number | null; useBook?: boolean } = {},
+  opts: {
+    timeMs?: number | null;
+    depth?: number | null;
+    useBook?: boolean;
+    algorithm?: SearchAlgorithm;
+  } = {},
 ): SuggestResult {
   const depth = clampDepth(opts.depth);
+  const algorithm: SearchAlgorithm =
+    opts.algorithm === "minimax" ? "minimax" : "alphabeta";
   const timeMs = clampTime(opts.timeMs ?? DEFAULT_TIME_MS);
 
   let chess: Chess;
@@ -368,6 +427,7 @@ export function suggestMove(
       mate: chess.isCheckmate() ? 0 : null,
       pv: [],
       source: "search",
+      algorithm,
       depth: 0,
       nodes: 0,
       terminal: terminal ?? "terminal",
@@ -399,6 +459,7 @@ export function suggestMove(
           mate: null,
           pv: [uci],
           source: "book",
+          algorithm,
           depth: 0,
           nodes: 0,
           terminal: null,
@@ -408,13 +469,14 @@ export function suggestMove(
   }
 
   const searcher = new Searcher();
-  const result = searcher.search(fen, depth ?? MAX_DEPTH, timeMs);
+  const result = searcher.search(fen, depth ?? MAX_DEPTH, timeMs, algorithm);
   return {
     move: result.move,
     score_cp: result.score,
     mate: result.mate,
     pv: result.pv,
     source: "search",
+    algorithm,
     depth: result.depth,
     nodes: searcher.nodes,
     terminal: null,

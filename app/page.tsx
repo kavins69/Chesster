@@ -69,6 +69,7 @@ export default function HomePage() {
   );
   const [youAutoPlay, setYouAutoPlay] = useState(false);
   const [opponentAutoPlay, setOpponentAutoPlay] = useState(false);
+  const [autoPlayDelaySec, setAutoPlayDelaySec] = useState(1);
   const [depth, setDepth] = useState(4);
   const [pending, startTransition] = useTransition();
   const busyRef = useRef(false);
@@ -193,11 +194,21 @@ export default function HomePage() {
     const side: SideId = board.turn() === "w" ? "you" : "opponent";
     if (!autoPlayEnabledFor(side)) return;
 
+    const delayMs = Math.round(
+      Math.min(10, Math.max(0.2, autoPlayDelaySec)) * 1000,
+    );
     const t = window.setTimeout(() => {
       void playOneAutoMove(gameFen, side);
-    }, 30);
+    }, delayMs);
     return () => window.clearTimeout(t);
-  }, [autoPlayEnabledFor, gameFen, playOneAutoMove, youAutoPlay, opponentAutoPlay]);
+  }, [
+    autoPlayDelaySec,
+    autoPlayEnabledFor,
+    gameFen,
+    playOneAutoMove,
+    youAutoPlay,
+    opponentAutoPlay,
+  ]);
 
   const showBestForSide = useCallback(
     async (side: SideId) => {
@@ -450,6 +461,22 @@ export default function HomePage() {
             />
             <p className={styles.meta}>
               Depth {depth} · deeper is stronger & slower
+            </p>
+            <label className={styles.label} htmlFor="auto-delay">
+              Time between auto-play moves
+            </label>
+            <input
+              id="auto-delay"
+              className={styles.depth}
+              type="range"
+              min={0.2}
+              max={5}
+              step={0.1}
+              value={autoPlayDelaySec}
+              onChange={(e) => setAutoPlayDelaySec(Number(e.target.value))}
+            />
+            <p className={styles.meta}>
+              {autoPlayDelaySec.toFixed(1)}s pause before each auto-play move
             </p>
           </div>
 

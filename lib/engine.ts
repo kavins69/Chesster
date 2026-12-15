@@ -1,5 +1,6 @@
 import { Chess, type Move, type Square } from "chess.js";
 import bookData from "../data/book/starter.json";
+import { TranspositionTable, TTFlag } from "@/lib/tt";
 
 export type SearchAlgorithm = "alphabeta" | "minimax";
 
@@ -79,12 +80,60 @@ const PST: Record<string, number[]> = {
 };
 
 const MATE = 30_000;
+const MATE_BOUND = 29_000;
 const INF = 100_000;
 /** Among non-mate root scores, treat moves within this many cp of best as equal. */
 const NEAR_BEST_CP = 25;
 /** Minimax has no cutoffs, so its capture extension is kept shallow to stay inside the time budget. */
 const MINIMAX_QDEPTH = 2;
 const BOOK = bookData as Record<string, string[]>;
+
+function positionKey(chess: Chess): bigint {
+  return BigInt(`0x${chess.hash()}`);
+}
+
+/** Store mate scores relative to the current node. */
+function adjustMateIn(score: number, ply: number): number {
+  if (score > MATE_BOUND) return score - ply;
+  if (score < -MATE_BOUND) return score + ply;
+  return score;
+}
+
+/** Restore mate scores to the current ply. */
+function adjustMateOut(score: number, ply: number): number {
+  if (score > MATE_BOUND) return score + ply;
+  if (score < -MATE_BOUND) return score - ply;
+  return score;
+}
+
+function sameMove(a: Move, b: Move): boolean {
+  return a.from === b.from && a.to === b.to && a.promotion === b.promotion;
+}
+
+function preferMove(moves: Move[], prefer: Move | null): Move[] {
+  if (!prefer) return moves;
+  const i = moves.findIndex((m) => sameMove(m, prefer));
+  if (i <= 0) return moves;
+  const next = moves.slice();
+  const [hit] = next.splice(i, 1);
+  next.unshift(hit!);
+  return next;
+}
+
+function findUci(moves: Move[], uci: string): Move | null {
+  const from = uci.slice(0, 2) as Square;
+  const to = uci.slice(2, 4) as Square;
+  const promotion =
+    (uci[4] as "q" | "r" | "b" | "n" | undefined) || undefined;
+  return (
+    moves.find(
+      (m) =>
+        m.from === from &&
+        m.to === to &&
+        (m.promotion ?? undefined) === promotion,
+    ) ?? null
+  );
+}
 
 function pickRandom<T>(items: T[]): T {
   return items[Math.floor(Math.random() * items.length)]!;
@@ -142,6 +191,7 @@ function orderedMoves(chess: Chess, capturesOnly = false): Move[] {
 class Searcher {
   nodes = 0;
   private deadline = 0;
+  private readonly tt = new TranspositionTable(4);
 
   private timedOut(): boolean {
     return Date.now() >= this.deadline;
@@ -181,20 +231,52 @@ class Searcher {
     this.checkTime();
     if (chess.isCheckmate()) return -MATE + ply;
     if (chess.isDraw()) return 0;
+
+    const origDepth = depth;
+    const key = positionKey(chess);
+    const entry = this.tt.probe(key);
+    if (entry && entry.depth >= origDepth) {
+      const score = adjustMateOut(entry.score, ply);
+      if (entry.flag === TTFlag.Exact) return score;
+      if (entry.flag === TTFlag.Lower && score >= beta) return score;
+      if (entry.flag === TTFlag.Upper && score <= alpha) return score;
+    }
+
     if (depth <= 0) return this.quiesce(chess, alpha, beta, 3);
 
-    const moves = orderedMoves(chess);
-    if (moves.length === 0) return chess.isCheck() ? -MATE + ply : 0;
+    const rawMoves = orderedMoves(chess);
+    if (rawMoves.length === 0) return chess.isCheck() ? -MATE + ply : 0;
+    const ttMove = entry?.bestMove ? findUci(rawMoves, entry.bestMove) : null;
+    const moves = preferMove(rawMoves, ttMove);
 
     let best = -INF;
+    let bestMove: Move | null = null;
+    let flag: TTFlag = TTFlag.Upper;
     for (const m of moves) {
       chess.move(m);
       const score = -this.alphabeta(chess, depth - 1, -beta, -alpha, ply + 1);
       chess.undo();
-      if (score > best) best = score;
-      if (score > alpha) alpha = score;
-      if (alpha >= beta) break;
+      if (score > best) {
+        best = score;
+        bestMove = m;
+      }
+      if (score > alpha) {
+        alpha = score;
+        flag = TTFlag.Exact;
+      }
+      if (alpha >= beta) {
+        flag = TTFlag.Lower;
+        break;
+      }
     }
+
+    this.tt.store(
+      key,
+      origDepth,
+      adjustMateIn(best, ply),
+      flag,
+      bestMove ? moveUci(bestMove) : null,
+    );
     return best;
   }
 
@@ -249,6 +331,7 @@ class Searcher {
     const chess = new Chess(fen);
     this.nodes = 0;
     this.deadline = Date.now() + timeMs;
+    this.tt.newSearch();
 
     let bestMove: Move | null = null;
     let bestScore = 0;
@@ -287,19 +370,7 @@ class Searcher {
         let localBest: Move | null = null;
         let localScore = -INF;
         const scored: { move: Move; score: number }[] = [];
-        const moves = orderedMoves(chess);
-        if (bestMove) {
-          const i = moves.findIndex(
-            (m) =>
-              m.from === bestMove!.from &&
-              m.to === bestMove!.to &&
-              m.promotion === bestMove!.promotion,
-          );
-          if (i > 0) {
-            const [bm] = moves.splice(i, 1);
-            moves.unshift(bm);
-          }
-        }
+        const moves = preferMove(orderedMoves(chess), bestMove);
         let aborted = false;
         for (const m of moves) {
           if (this.timedOut()) {

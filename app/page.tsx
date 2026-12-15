@@ -12,6 +12,8 @@ import { Chess, type Move, type Square } from "chess.js";
 import {
   ALGORITHM_LABEL,
   DEFAULT_ALGORITHM,
+  applyUciToChess,
+  boardWithHistory,
   suggestMove,
   type SearchAlgorithm,
   type SuggestResult,
@@ -28,6 +30,18 @@ import {
 import styles from "./page.module.css";
 
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+function moveToUci(move: Move): string {
+  return `${move.from}${move.to}${move.promotion ?? ""}`;
+}
+
+function drawStatus(board: Chess): string {
+  if (board.isThreefoldRepetition()) return "Draw by threefold repetition.";
+  if (board.isDrawByFiftyMoves()) return "Draw by fifty-move rule.";
+  if (board.isStalemate()) return "Draw by stalemate.";
+  if (board.isInsufficientMaterial()) return "Draw by insufficient material.";
+  return "Draw.";
+}
 const FILES = ["a", "b", "c", "d", "e", "f", "g", "h"] as const;
 const RANKS = [8, 7, 6, 5, 4, 3, 2, 1] as const;
 const UNICODE: Record<string, string> = {
@@ -98,25 +112,11 @@ function AlgorithmPicker({
   );
 }
 
-function cloneChess(fen: string) {
-  return new Chess(fen);
-}
-
 function formatScore(r: SuggestResult | null) {
   if (!r) return "—";
   if (r.mate != null) return r.mate > 0 ? `M${r.mate}` : `M${r.mate}`;
   const cp = r.score_cp / 100;
   return `${cp > 0 ? "+" : ""}${cp.toFixed(2)}`;
-}
-
-function applyUci(fen: string, uci: string) {
-  const board = cloneChess(fen);
-  const move = board.move({
-    from: uci.slice(0, 2) as Square,
-    to: uci.slice(2, 4) as Square,
-    promotion: (uci[4] as "q" | "r" | "b" | "n") || undefined,
-  });
-  return { board, move };
 }
 
 function lastInfoFromMove(after: Chess, move: Move): LastMoveInfo {
@@ -130,7 +130,10 @@ function lastInfoFromMove(after: Chess, move: Move): LastMoveInfo {
 
 export default function HomePage() {
   const [fenInput, setFenInput] = useState(START_FEN);
-  const [gameFen, setGameFen] = useState(START_FEN);
+  /** Root FEN of the current game segment (cleared on Load FEN / New game). */
+  const [startFen, setStartFen] = useState(START_FEN);
+  /** UCI moves from `startFen` — required for threefold / engine repetition. */
+  const [historyUci, setHistoryUci] = useState<string[]>([]);
   const [selected, setSelected] = useState<Square | null>(null);
   const [lastMove, setLastMove] = useState<LastMoveInfo | null>(null);
   const [hintMove, setHintMove] = useState<{ from: Square; to: Square } | null>(
@@ -158,11 +161,11 @@ export default function HomePage() {
 
   const game = useMemo(() => {
     try {
-      return cloneChess(gameFen);
+      return boardWithHistory(startFen, historyUci);
     } catch {
-      return cloneChess(START_FEN);
+      return boardWithHistory(START_FEN);
     }
-  }, [gameFen]);
+  }, [historyUci, startFen]);
 
   const targets = useMemo(
     () => classifyTargets(game, selected),
@@ -180,26 +183,41 @@ export default function HomePage() {
   );
 
   const search = useCallback(
-    (fen: string, side: SideId) =>
-      suggestMove(fen, {
+    (side: SideId) =>
+      suggestMove(startFen, {
         depth,
         timeMs: 400 + depth * 450,
         useBook: true,
         algorithm: algorithmFor(side),
+        historyUci,
       }),
-    [algorithmFor, depth],
+    [algorithmFor, depth, historyUci, startFen],
   );
 
   const autoPlayEnabledFor = useCallback((side: SideId) => {
     return side === "you" ? youAutoRef.current : opponentAutoRef.current;
   }, []);
 
+  const commitMove = useCallback((board: Chess, move: Move, uci: string) => {
+    setHistoryUci((prev) => [...prev, uci]);
+    setFenInput(board.fen());
+    const info = lastInfoFromMove(board, move);
+    setLastMove(info);
+    setSelected(null);
+    return info;
+  }, []);
+
   const playOneAutoMove = useCallback(
-    async (fen: string, side: SideId) => {
+    async (side: SideId) => {
       if (busyRef.current) return;
       if (!autoPlayEnabledFor(side)) return;
 
-      const board = cloneChess(fen);
+      let board: Chess;
+      try {
+        board = boardWithHistory(startFen, historyUci);
+      } catch {
+        return;
+      }
       if (board.isGameOver()) return;
       if (board.turn() !== turnForSide(side)) return;
 
@@ -217,7 +235,7 @@ export default function HomePage() {
           return;
         }
 
-        const data = search(fen, side);
+        const data = search(side);
         setResult(data);
         if (!data.move) {
           setHintMove(null);
@@ -225,18 +243,14 @@ export default function HomePage() {
           return;
         }
 
-        const { board: next, move } = applyUci(fen, data.move);
+        const next = boardWithHistory(startFen, historyUci);
+        const move = applyUciToChess(next, data.move);
         if (!move) {
           setStatus("Engine move was illegal.");
           return;
         }
 
-        const nextFen = next.fen();
-        setGameFen(nextFen);
-        setFenInput(nextFen);
-        const info = lastInfoFromMove(next, move);
-        setLastMove(info);
-        setSelected(null);
+        const info = commitMove(next, move, data.move);
         setHintMove({
           from: data.move.slice(0, 2) as Square,
           to: data.move.slice(2, 4) as Square,
@@ -251,7 +265,7 @@ export default function HomePage() {
           return;
         }
         if (next.isDraw()) {
-          setStatus(`Draw. ${describeMoveEvent(info)}`);
+          setStatus(`${drawStatus(next)} ${describeMoveEvent(info)}`);
           return;
         }
 
@@ -267,34 +281,36 @@ export default function HomePage() {
         setEngineThinking(false);
       }
     },
-    [algorithmFor, autoPlayEnabledFor, search],
+    [
+      algorithmFor,
+      autoPlayEnabledFor,
+      commitMove,
+      historyUci,
+      search,
+      startFen,
+    ],
   );
 
   // Keep playing for whichever side has Auto play on, for the whole game.
   useEffect(() => {
     if (busyRef.current) return;
-    let board: Chess;
-    try {
-      board = cloneChess(gameFen);
-    } catch {
-      return;
-    }
-    if (board.isGameOver()) return;
+    if (game.isGameOver()) return;
 
-    const side: SideId = board.turn() === "w" ? "you" : "opponent";
+    const side: SideId = game.turn() === "w" ? "you" : "opponent";
     if (!autoPlayEnabledFor(side)) return;
 
     const delayMs = Math.round(
       Math.min(10, Math.max(0.2, autoPlayDelaySec)) * 1000,
     );
     const t = window.setTimeout(() => {
-      void playOneAutoMove(gameFen, side);
+      void playOneAutoMove(side);
     }, delayMs);
     return () => window.clearTimeout(t);
   }, [
     autoPlayDelaySec,
     autoPlayEnabledFor,
-    gameFen,
+    game,
+    historyUci,
     playOneAutoMove,
     youAutoPlay,
     opponentAutoPlay,
@@ -303,12 +319,11 @@ export default function HomePage() {
   const showBestForSide = useCallback(
     async (side: SideId) => {
       if (busyRef.current) return;
-      const board = cloneChess(gameFen);
-      if (board.isGameOver()) {
+      if (game.isGameOver()) {
         setStatus("Game is already over.");
         return;
       }
-      if (board.turn() !== turnForSide(side)) {
+      if (game.turn() !== turnForSide(side)) {
         setStatus(
           `Not ${sideLabel(side).toLowerCase()}'s turn — cannot show their move yet.`,
         );
@@ -323,7 +338,7 @@ export default function HomePage() {
       await new Promise((r) => setTimeout(r, 0));
 
       try {
-        const data = search(gameFen, side);
+        const data = search(side);
         setResult(data);
         if (data.move) {
           setHintMove({
@@ -346,7 +361,7 @@ export default function HomePage() {
         setEngineThinking(false);
       }
     },
-    [algorithmFor, gameFen, search],
+    [algorithmFor, game, search],
   );
 
   const onSquareClick = (sq: Square) => {
@@ -367,7 +382,7 @@ export default function HomePage() {
         return;
       }
       if (targets.has(sq)) {
-        const board = cloneChess(gameFen);
+        const board = boardWithHistory(startFen, historyUci);
         const move = board.move({
           from: selected,
           to: sq,
@@ -375,11 +390,7 @@ export default function HomePage() {
         });
         setSelected(null);
         if (!move) return;
-        const nextFen = board.fen();
-        setGameFen(nextFen);
-        setFenInput(nextFen);
-        const info = lastInfoFromMove(board, move);
-        setLastMove(info);
+        const info = commitMove(board, move, moveToUci(move));
         setHintMove(null);
         if (board.isCheckmate()) {
           setStatus(`Checkmate — you win. ${describeMoveEvent(info)}`);
@@ -387,7 +398,7 @@ export default function HomePage() {
           return;
         }
         if (board.isDraw()) {
-          setStatus(`Draw. ${describeMoveEvent(info)}`);
+          setStatus(`${drawStatus(board)} ${describeMoveEvent(info)}`);
           return;
         }
         const event = describeMoveEvent(info);
@@ -410,8 +421,10 @@ export default function HomePage() {
   const loadFen = () => {
     startTransition(() => {
       try {
-        const c = cloneChess(fenInput.trim());
-        setGameFen(c.fen());
+        const c = boardWithHistory(fenInput.trim());
+        setStartFen(c.fen());
+        setHistoryUci([]);
+        setFenInput(c.fen());
         setSelected(null);
         setLastMove(null);
         setHintMove(null);
@@ -428,7 +441,8 @@ export default function HomePage() {
   };
 
   const reset = () => {
-    setGameFen(START_FEN);
+    setStartFen(START_FEN);
+    setHistoryUci([]);
     setFenInput(START_FEN);
     setSelected(null);
     setLastMove(null);

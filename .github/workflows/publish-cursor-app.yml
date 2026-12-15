@@ -1,0 +1,97 @@
+# After a PR merges into main (or a manual run), start a Cursor Cloud Agent
+# that republishes the live app at https://chesster.apps.grok.bot
+#
+# Requires repository secret CURSOR_API_KEY (Dashboard → Integrations → API Keys).
+name: Publish Cursor App
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: publish-cursor-app
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Require CURSOR_API_KEY
+        env:
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+        run: |
+          if [ -z "$CURSOR_API_KEY" ]; then
+            echo "::error::Add repository secret CURSOR_API_KEY (Cursor Dashboard → Integrations → API Keys)."
+            exit 1
+          fi
+
+      - name: Launch Cloud Agent to republish app
+        env:
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          REPO_URL: https://github.com/${{ github.repository }}
+          STARTING_REF: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          PROMPT="$(cat <<'EOF'
+          Republish the existing public Cursor / Grok Build app for this repository.
+
+          Constraints:
+          - App slug: chesster
+          - Live URL: https://chesster.apps.grok.bot
+          - Project directory: repository root (Next.js + Python engine)
+          - GitHub is the source of truth; work from the checked-out commit on main
+          - Do not change application code, open PRs, unpublish, or change visibility
+          - Do not touch https://github.com/kavins69/chess
+
+          Steps:
+          1. Confirm the working tree matches the requested commit and is clean.
+          2. If needed, run `npm ci` and `npm run build` to verify the web app builds.
+          3. Call publish-app with suggested_slug "chesster" (and a local preview_url if you can start the app briefly).
+          4. Reply with the publish result: whether it submitted/awaitingUser, and confirm the live URL remains https://chesster.apps.grok.bot
+          EOF
+          )"
+
+          BODY="$(jq -n \
+            --arg text "$PROMPT" \
+            --arg name "Publish Chesster app ${STARTING_REF:0:7}" \
+            --arg url "$REPO_URL" \
+            --arg ref "$STARTING_REF" \
+            '{
+              prompt: { text: $text },
+              name: $name,
+              repos: [{ url: $url, startingRef: $ref }],
+              workOnCurrentBranch: true,
+              autoCreatePR: false
+            }')"
+
+          HTTP_CODE="$(curl -sS -o /tmp/cursor-agent.json -w '%{http_code}' \
+            -X POST 'https://api.cursor.com/v1/agents' \
+            -u "${CURSOR_API_KEY}:" \
+            -H 'Content-Type: application/json' \
+            -d "$BODY")"
+
+          echo "Cursor Agents API HTTP $HTTP_CODE"
+          python3 - <<'PY'
+          import json, sys
+          data = json.load(open("/tmp/cursor-agent.json"))
+          agent = data.get("agent") or data
+          url = agent.get("url") or data.get("url")
+          agent_id = agent.get("id") or data.get("id")
+          print(f"agent_id={agent_id}")
+          print(f"agent_url={url}")
+          if url:
+              print(f"::notice title=Cursor Cloud Agent::{url}")
+          err = data.get("error") or data.get("message")
+          if err and not agent_id:
+              print(f"::error::{err}")
+              sys.exit(1)
+          PY
+
+          if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+            echo "::error::Failed to launch Cloud Agent (HTTP $HTTP_CODE)"
+            cat /tmp/cursor-agent.json
+            exit 1
+          fi

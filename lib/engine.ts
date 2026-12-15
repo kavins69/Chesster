@@ -83,8 +83,11 @@ const PST: Record<string, number[]> = {
 const MATE = 30_000;
 const MATE_BOUND = 29_000;
 const INF = 100_000;
-/** Among non-mate root scores, treat moves within this many cp of best as equal. */
-const NEAR_BEST_CP = 25;
+/**
+ * Among non-mate root scores, treat moves within this many cp as equal for
+ * variety. Keep tight so we almost always play the scored best move.
+ */
+const NEAR_BEST_CP = 5;
 /** Aspiration window around the previous iteration's score (centipawns). */
 const ASPIRATION_WINDOW = 40;
 /** Minimax has no cutoffs, so its capture extension is kept shallow to stay inside the time budget. */
@@ -126,6 +129,17 @@ function findUci(moves: Move[], uci: string): Move | null {
 
 function pickRandom<T>(items: T[]): T {
   return items[Math.floor(Math.random() * items.length)]!;
+}
+
+/**
+ * Book lists are ordered best-first. Prefer the main move most of the time so
+ * openings stay strong, while still allowing occasional variety.
+ */
+function pickBookMove(legal: string[]): string {
+  if (legal.length === 1) return legal[0]!;
+  // ~75% main line (first entry), otherwise uniform among the rest.
+  if (Math.random() < 0.75) return legal[0]!;
+  return pickRandom(legal.slice(1));
 }
 
 function moveUci(m: Move): string {
@@ -247,6 +261,8 @@ class Searcher {
     for (const m of moves) {
       chess.move(m);
       let score: number;
+      /** Only full-window / fail-high scores may update bestMove (not fail-low bounds). */
+      let usable = true;
       if (moveIndex === 0) {
         // PVS: full window on the first (likely best) move.
         score = -this.alphabeta(chess, depth - 1, -beta, -alpha, ply + 1);
@@ -255,19 +271,23 @@ class Searcher {
         score = -this.alphabeta(chess, depth - 1, -alpha - 1, -alpha, ply + 1);
         if (score > alpha && score < beta) {
           score = -this.alphabeta(chess, depth - 1, -beta, -alpha, ply + 1);
+        } else if (score <= alpha) {
+          // Fail-low: score is only an upper bound — do not treat as a new best.
+          usable = false;
         }
+        // score >= beta: fail-high bound — OK for cutoff / TT move.
       }
       chess.undo();
       moveIndex++;
-      if (score > best) {
+      if (usable && score > best) {
         best = score;
         bestMove = m;
       }
-      if (score > alpha) {
+      if (usable && score > alpha) {
         alpha = score;
         flag = TTFlag.Exact;
       }
-      if (alpha >= beta) {
+      if (usable && alpha >= beta) {
         flag = TTFlag.Lower;
         if (!m.captured && !m.promotion) {
           this.orderer.updateKiller(ply, m);
@@ -351,6 +371,7 @@ class Searcher {
       }
       chess.move(m);
       let score: number;
+      let usable = true;
       try {
         if (algorithm === "minimax") {
           score = -this.minimax(chess, depth - 1, 1);
@@ -360,6 +381,8 @@ class Searcher {
           score = -this.alphabeta(chess, depth - 1, -a - 1, -a, 1);
           if (score > a && score < beta) {
             score = -this.alphabeta(chess, depth - 1, -beta, -a, 1);
+          } else if (score <= a) {
+            usable = false;
           }
         }
       } catch {
@@ -369,14 +392,16 @@ class Searcher {
       }
       chess.undo();
       moveIndex++;
-      scored.push({ move: m, score });
-      if (score > bestScore) {
-        bestScore = score;
-        bestMove = m;
-      }
-      if (algorithm === "alphabeta" && score > a) {
-        a = score;
-        if (a >= beta) break;
+      if (usable) {
+        scored.push({ move: m, score });
+        if (score > bestScore) {
+          bestScore = score;
+          bestMove = m;
+        }
+        if (algorithm === "alphabeta" && score > a) {
+          a = score;
+          if (a >= beta) break;
+        }
       }
     }
 
@@ -588,10 +613,9 @@ export function suggestMove(
           legal.push(uci);
         }
       }
-      // All starter-book moves are curated theory — pick uniformly so autoplay
-      // games diverge without choosing weaker non-book replies.
+      // Prefer the first (main) book move; diversify only among the rest.
       if (legal.length) {
-        const uci = pickRandom(legal);
+        const uci = pickBookMove(legal);
         return {
           move: uci,
           score_cp: 15,

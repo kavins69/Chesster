@@ -559,6 +559,73 @@
   box-shadow: 0 8px 18px rgba(30, 61, 40, 0.22);
 }
 
+.algoBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-top: 0.2rem;
+  padding-top: 0.65rem;
+  border-top: 1px dashed rgba(176, 141, 74, 0.45);
+}
+
+.algoBlock > .label {
+  margin: 0;
+}
+
+.segmented {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  border: 1px solid var(--brass);
+  border-radius: var(--radius);
+  background: var(--paper);
+  overflow: hidden;
+}
+
+.segment {
+  appearance: none;
+  border: 0;
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  background: transparent;
+  color: var(--ink-soft);
+  font-family: var(--font-display);
+  font-size: 0.98rem;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.segment + .segment {
+  border-left: 1px solid var(--brass);
+}
+
+.segment:hover:not(:disabled):not(.segmentOn) {
+  background: rgba(176, 141, 74, 0.16);
+  color: var(--ink);
+}
+
+.segment:focus-visible {
+  outline: 2px solid var(--brass-bright);
+  outline-offset: -3px;
+}
+
+.segment:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.segmentOn {
+  background: var(--forest);
+  color: #f4f0e4;
+  box-shadow: inset 0 -3px 0 var(--brass-bright);
+}
+
+.algoHint {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.35;
+  color: var(--ink-soft);
+}
+
 .stats {
   margin: 0;
   display: grid;

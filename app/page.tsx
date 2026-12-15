@@ -9,7 +9,13 @@ import {
   useTransition,
 } from "react";
 import { Chess, type Move, type Square } from "chess.js";
-import { suggestMove, type SuggestResult } from "@/lib/engine";
+import {
+  ALGORITHM_LABEL,
+  DEFAULT_ALGORITHM,
+  suggestMove,
+  type SearchAlgorithm,
+  type SuggestResult,
+} from "@/lib/engine";
 import { sideLabel, turnForSide, type SideId } from "@/lib/sidePolicy";
 import {
   classifyTargets,
@@ -38,6 +44,59 @@ const UNICODE: Record<string, string> = {
   bN: "♞",
   bP: "♟",
 };
+
+const ALGORITHMS: SearchAlgorithm[] = ["alphabeta", "minimax"];
+
+const ALGORITHM_HINT: Record<SearchAlgorithm, string> = {
+  alphabeta: "Skips branches that cannot change the result — reaches deeper in the same time.",
+  minimax: "Searches every branch with no cutoffs — same scoring, many more nodes.",
+};
+
+function AlgorithmPicker({
+  side,
+  value,
+  disabled,
+  onChange,
+}: {
+  side: SideId;
+  value: SearchAlgorithm;
+  disabled: boolean;
+  onChange: (next: SearchAlgorithm) => void;
+}) {
+  const labelId = `algo-${side}`;
+  return (
+    <div className={styles.algoBlock}>
+      <span className={styles.label} id={labelId}>
+        Algorithm
+      </span>
+      <div
+        className={styles.segmented}
+        role="radiogroup"
+        aria-labelledby={labelId}
+      >
+        {ALGORITHMS.map((algo) => (
+          <button
+            key={algo}
+            type="button"
+            role="radio"
+            aria-checked={value === algo}
+            className={[
+              styles.segment,
+              value === algo ? styles.segmentOn : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+            disabled={disabled}
+            onClick={() => onChange(algo)}
+          >
+            {ALGORITHM_LABEL[algo]}
+          </button>
+        ))}
+      </div>
+      <p className={styles.algoHint}>{ALGORITHM_HINT[value]}</p>
+    </div>
+  );
+}
 
 function cloneChess(fen: string) {
   return new Chess(fen);
@@ -85,6 +144,10 @@ export default function HomePage() {
   const [youAutoPlay, setYouAutoPlay] = useState(false);
   const [opponentAutoPlay, setOpponentAutoPlay] = useState(false);
   const [autoPlayDelaySec, setAutoPlayDelaySec] = useState(1);
+  const [youAlgorithm, setYouAlgorithm] =
+    useState<SearchAlgorithm>(DEFAULT_ALGORITHM);
+  const [opponentAlgorithm, setOpponentAlgorithm] =
+    useState<SearchAlgorithm>(DEFAULT_ALGORITHM);
   const [depth, setDepth] = useState(4);
   const [pending, startTransition] = useTransition();
   const busyRef = useRef(false);
@@ -111,14 +174,20 @@ export default function HomePage() {
     return kingSquare(game, game.turn());
   }, [game]);
 
+  const algorithmFor = useCallback(
+    (side: SideId) => (side === "you" ? youAlgorithm : opponentAlgorithm),
+    [youAlgorithm, opponentAlgorithm],
+  );
+
   const search = useCallback(
-    (fen: string) =>
+    (fen: string, side: SideId) =>
       suggestMove(fen, {
         depth,
         timeMs: 400 + depth * 450,
         useBook: true,
+        algorithm: algorithmFor(side),
       }),
-    [depth],
+    [algorithmFor, depth],
   );
 
   const autoPlayEnabledFor = useCallback((side: SideId) => {
@@ -136,7 +205,9 @@ export default function HomePage() {
 
       busyRef.current = true;
       setEngineThinking(true);
-      setStatus(`Auto play (${sideLabel(side)}) — Chesster is thinking…`);
+      setStatus(
+        `Auto play (${sideLabel(side)}, ${ALGORITHM_LABEL[algorithmFor(side)]}) — Chesster is thinking…`,
+      );
       await new Promise((r) => setTimeout(r, 0));
 
       try {
@@ -146,7 +217,7 @@ export default function HomePage() {
           return;
         }
 
-        const data = search(fen);
+        const data = search(fen, side);
         setResult(data);
         if (!data.move) {
           setHintMove(null);
@@ -185,7 +256,7 @@ export default function HomePage() {
         }
 
         setStatus(
-          `Auto play (${sideLabel(side)}): ${describeMoveEvent(info)}. Stays on until you turn it off.`,
+          `Auto play (${sideLabel(side)}, ${ALGORITHM_LABEL[data.algorithm]}): ${describeMoveEvent(info)}. Stays on until you turn it off.`,
         );
       } catch (err) {
         setResult(null);
@@ -196,7 +267,7 @@ export default function HomePage() {
         setEngineThinking(false);
       }
     },
-    [autoPlayEnabledFor, search],
+    [algorithmFor, autoPlayEnabledFor, search],
   );
 
   // Keep playing for whichever side has Auto play on, for the whole game.
@@ -246,11 +317,13 @@ export default function HomePage() {
 
       busyRef.current = true;
       setEngineThinking(true);
-      setStatus(`Chesster is finding the best move for ${sideLabel(side)}…`);
+      setStatus(
+        `Chesster (${ALGORITHM_LABEL[algorithmFor(side)]}) is finding the best move for ${sideLabel(side)}…`,
+      );
       await new Promise((r) => setTimeout(r, 0));
 
       try {
-        const data = search(gameFen);
+        const data = search(gameFen, side);
         setResult(data);
         if (data.move) {
           setHintMove({
@@ -258,7 +331,7 @@ export default function HomePage() {
             to: data.move.slice(2, 4) as Square,
           });
           setStatus(
-            `${sideLabel(side)}: best move ${data.move} (${data.source})`,
+            `${sideLabel(side)}: best move ${data.move} (${data.source === "book" ? "book" : ALGORITHM_LABEL[data.algorithm]})`,
           );
         } else {
           setHintMove(null);
@@ -273,7 +346,7 @@ export default function HomePage() {
         setEngineThinking(false);
       }
     },
-    [gameFen, search],
+    [algorithmFor, gameFen, search],
   );
 
   const onSquareClick = (sq: Square) => {
@@ -634,6 +707,17 @@ export default function HomePage() {
                 {youAutoPlay ? "Auto play on" : "Auto play"}
               </button>
             </div>
+            <AlgorithmPicker
+              side="you"
+              value={youAlgorithm}
+              disabled={engineThinking}
+              onChange={(next) => {
+                setYouAlgorithm(next);
+                setStatus(
+                  `You (White) now plays with ${ALGORITHM_LABEL[next]}.`,
+                );
+              }}
+            />
           </div>
 
           <div className={styles.panelBlock}>
@@ -670,6 +754,17 @@ export default function HomePage() {
                 {opponentAutoPlay ? "Auto play on" : "Auto play"}
               </button>
             </div>
+            <AlgorithmPicker
+              side="opponent"
+              value={opponentAlgorithm}
+              disabled={engineThinking}
+              onChange={(next) => {
+                setOpponentAlgorithm(next);
+                setStatus(
+                  `Opponent (Black) now plays with ${ALGORITHM_LABEL[next]}.`,
+                );
+              }}
+            />
           </div>
 
           <div className={styles.panelBlock}>
@@ -687,6 +782,14 @@ export default function HomePage() {
                 <div>
                   <dt>Source</dt>
                   <dd>{result.source}</dd>
+                </div>
+                <div>
+                  <dt>Algorithm</dt>
+                  <dd>
+                    {result.source === "book"
+                      ? `${ALGORITHM_LABEL[result.algorithm]} (book hit)`
+                      : ALGORITHM_LABEL[result.algorithm]}
+                  </dd>
                 </div>
                 <div>
                   <dt>Depth / nodes</dt>

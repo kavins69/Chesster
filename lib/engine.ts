@@ -127,6 +127,82 @@ function positionKey(chess: Chess): bigint {
   return BigInt(`0x${chess.hash()}`);
 }
 
+/** chess.js hash string — ignores halfmove/fullmove, correct for repetition. */
+function repHash(chess: Chess): string {
+  return chess.hash();
+}
+
+/**
+ * Occurrence counts for repetition detection during search.
+ * Seeded from the game history, then pushed/popped with each search move.
+ * A count of 2+ is scored as a draw (same idea as python-chess is_repetition(2)).
+ */
+class RepetitionTable {
+  private counts = new Map<string, number>();
+
+  clear() {
+    this.counts.clear();
+  }
+
+  /** Replay verbose history so counts match the live board (incl. current). */
+  seedFrom(chess: Chess) {
+    this.counts.clear();
+    const moves = chess.history({ verbose: true });
+    if (!moves.length) {
+      this.push(repHash(chess));
+      return;
+    }
+    const replay = new Chess(moves[0]!.before);
+    this.push(repHash(replay));
+    for (const m of moves) {
+      replay.move({
+        from: m.from,
+        to: m.to,
+        promotion: m.promotion,
+      });
+      this.push(repHash(replay));
+    }
+  }
+
+  push(hash: string) {
+    this.counts.set(hash, (this.counts.get(hash) ?? 0) + 1);
+  }
+
+  pop(hash: string) {
+    const next = (this.counts.get(hash) ?? 1) - 1;
+    if (next <= 0) this.counts.delete(hash);
+    else this.counts.set(hash, next);
+  }
+
+  atLeast(hash: string, n: number): boolean {
+    return (this.counts.get(hash) ?? 0) >= n;
+  }
+}
+
+/** Apply a UCI move; returns null if illegal. */
+export function applyUciToChess(chess: Chess, uci: string): Move | null {
+  return chess.move({
+    from: uci.slice(0, 2) as Square,
+    to: uci.slice(2, 4) as Square,
+    promotion: (uci[4] as "q" | "r" | "b" | "n" | undefined) || undefined,
+  });
+}
+
+/**
+ * Build a board that retains move history (needed for threefold / search draws).
+ * `historyUci` are moves from `fen` (the starting position of this game/segment).
+ */
+export function boardWithHistory(fen: string, historyUci: string[] = []): Chess {
+  const chess = new Chess(fen);
+  for (const uci of historyUci) {
+    const moved = applyUciToChess(chess, uci);
+    if (!moved) {
+      throw new Error(`invalid history move: ${uci}`);
+    }
+  }
+  return chess;
+}
+
 /** Store mate scores relative to the current node. */
 function adjustMateIn(score: number, ply: number): number {
   if (score > MATE_BOUND) return score - ply;
@@ -293,6 +369,7 @@ class Searcher {
   private deadline = 0;
   private readonly tt = new TranspositionTable(4);
   private readonly orderer = new MoveOrderer();
+  private readonly reps = new RepetitionTable();
 
   private timedOut(): boolean {
     return Date.now() >= this.deadline;
@@ -304,6 +381,24 @@ class Searcher {
     }
   }
 
+  /** Draw by 2-fold (search), threefold/50-move/stalemate/material (chess.js). */
+  private isSearchDraw(chess: Chess): boolean {
+    if (chess.isStalemate() || chess.isInsufficientMaterial()) return true;
+    if (chess.isDrawByFiftyMoves()) return true;
+    if (chess.isThreefoldRepetition()) return true;
+    return this.reps.atLeast(repHash(chess), 2);
+  }
+
+  private pushMove(chess: Chess, m: Move) {
+    chess.move(m);
+    this.reps.push(repHash(chess));
+  }
+
+  private popMove(chess: Chess) {
+    this.reps.pop(repHash(chess));
+    chess.undo();
+  }
+
   quiesce(chess: Chess, alpha: number, beta: number, qDepth: number): number {
     this.nodes++;
     this.checkTime();
@@ -312,9 +407,9 @@ class Searcher {
     if (stand >= beta) return beta;
     if (stand > alpha) alpha = stand;
     for (const m of orderedMoves(chess, true)) {
-      chess.move(m);
+      this.pushMove(chess, m);
       const score = -this.quiesce(chess, -beta, -alpha, qDepth - 1);
-      chess.undo();
+      this.popMove(chess);
       if (score >= beta) return beta;
       if (score > alpha) alpha = score;
     }
@@ -331,7 +426,7 @@ class Searcher {
     this.nodes++;
     this.checkTime();
     if (chess.isCheckmate()) return -MATE + ply;
-    if (chess.isDraw()) return 0;
+    if (this.isSearchDraw(chess)) return 0;
 
     const origDepth = depth;
     const key = positionKey(chess);
@@ -356,7 +451,7 @@ class Searcher {
     let flag: TTFlag = TTFlag.Upper;
     let moveIndex = 0;
     for (const m of moves) {
-      chess.move(m);
+      this.pushMove(chess, m);
       let score: number;
       /** Only full-window / fail-high scores may update bestMove (not fail-low bounds). */
       let usable = true;
@@ -374,7 +469,7 @@ class Searcher {
         }
         // score >= beta: fail-high bound — OK for cutoff / TT move.
       }
-      chess.undo();
+      this.popMove(chess);
       moveIndex++;
       if (usable && score > best) {
         best = score;
@@ -411,9 +506,9 @@ class Searcher {
     let best = evaluate(chess);
     if (qDepth <= 0) return best;
     for (const m of orderedMoves(chess, true)) {
-      chess.move(m);
+      this.pushMove(chess, m);
       const score = -this.quiesceMinimax(chess, qDepth - 1);
-      chess.undo();
+      this.popMove(chess);
       if (score > best) best = score;
     }
     return best;
@@ -424,7 +519,7 @@ class Searcher {
     this.nodes++;
     this.checkTime();
     if (chess.isCheckmate()) return -MATE + ply;
-    if (chess.isDraw()) return 0;
+    if (this.isSearchDraw(chess)) return 0;
     if (depth <= 0) return this.quiesceMinimax(chess, MINIMAX_QDEPTH);
 
     const moves = orderedMoves(chess);
@@ -432,9 +527,9 @@ class Searcher {
 
     let best = -INF;
     for (const m of moves) {
-      chess.move(m);
+      this.pushMove(chess, m);
       const score = -this.minimax(chess, depth - 1, ply + 1);
-      chess.undo();
+      this.popMove(chess);
       if (score > best) best = score;
     }
     return best;
@@ -466,7 +561,7 @@ class Searcher {
         aborted = true;
         break;
       }
-      chess.move(m);
+      this.pushMove(chess, m);
       let score: number;
       let usable = true;
       try {
@@ -483,11 +578,11 @@ class Searcher {
           }
         }
       } catch {
-        chess.undo();
+        this.popMove(chess);
         aborted = true;
         break;
       }
-      chess.undo();
+      this.popMove(chess);
       moveIndex++;
       if (usable) {
         scored.push({ move: m, score });
@@ -506,7 +601,7 @@ class Searcher {
   }
 
   search(
-    fen: string,
+    chess: Chess,
     depthLimit: number,
     timeMs: number,
     algorithm: SearchAlgorithm = DEFAULT_ALGORITHM,
@@ -517,11 +612,11 @@ class Searcher {
     pv: string[];
     mate: number | null;
   } {
-    const chess = new Chess(fen);
     this.nodes = 0;
     this.deadline = Date.now() + timeMs;
     this.tt.newSearch();
     this.orderer.clear();
+    this.reps.seedFrom(chess);
 
     let bestMove: Move | null = null;
     let bestScore = 0;
@@ -535,9 +630,9 @@ class Searcher {
       let localScore = -INF;
       const scored: { move: Move; score: number }[] = [];
       for (const m of orderedMoves(chess)) {
-        chess.move(m);
+        this.pushMove(chess, m);
         const score = -evaluate(chess);
-        chess.undo();
+        this.popMove(chess);
         scored.push({ move: m, score });
         if (score > localScore) {
           localScore = score;
@@ -666,16 +761,19 @@ export function suggestMove(
     depth?: number | null;
     useBook?: boolean;
     algorithm?: SearchAlgorithm;
+    /** UCI moves from `fen` that built the current position (enables repetition). */
+    historyUci?: string[];
   } = {},
 ): SuggestResult {
   const depth = clampDepth(opts.depth);
   const algorithm: SearchAlgorithm =
     opts.algorithm === "minimax" ? "minimax" : "alphabeta";
   const timeMs = clampTime(opts.timeMs ?? DEFAULT_TIME_MS);
+  const historyUci = opts.historyUci ?? [];
 
   let chess: Chess;
   try {
-    chess = new Chess(fen);
+    chess = boardWithHistory(fen, historyUci);
   } catch (e) {
     throw new Error(`invalid FEN: ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -695,16 +793,13 @@ export function suggestMove(
     };
   }
 
+  const positionFen = chess.fen();
   if (opts.useBook !== false) {
-    const entries = BOOK[bookKey(fen)];
+    const entries = BOOK[bookKey(positionFen)];
     if (entries?.length) {
       const legal: string[] = [];
       for (const uci of entries) {
-        const from = uci.slice(0, 2) as Square;
-        const to = uci.slice(2, 4) as Square;
-        const promotion =
-          (uci[4] as "q" | "r" | "b" | "n" | undefined) || undefined;
-        const tryMove = chess.move({ from, to, promotion });
+        const tryMove = applyUciToChess(chess, uci);
         if (tryMove) {
           chess.undo();
           legal.push(uci);
@@ -729,7 +824,7 @@ export function suggestMove(
   }
 
   const searcher = new Searcher();
-  const result = searcher.search(fen, depth ?? MAX_DEPTH, timeMs, algorithm);
+  const result = searcher.search(chess, depth ?? MAX_DEPTH, timeMs, algorithm);
   return {
     move: result.move,
     score_cp: result.score,

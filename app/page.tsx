@@ -1,20 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
+import { useCallback, useMemo, useState, useTransition } from "react";
 import { Chess, type Square } from "chess.js";
+import { suggestMove, type SuggestResult } from "@/lib/engine";
 import styles from "./page.module.css";
-
-type SuggestResult = {
-  move: string | null;
-  score_cp: number;
-  mate: number | null;
-  pv: string[];
-  source: "book" | "search";
-  depth: number;
-  nodes: number;
-  terminal: string | null;
-  error?: string;
-};
 
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const FILES = ["a", "b", "c", "d", "e", "f", "g", "h"] as const;
@@ -39,7 +28,7 @@ function cloneChess(fen: string) {
 }
 
 function formatScore(r: SuggestResult | null) {
-  if (!r || r.error) return "—";
+  if (!r) return "—";
   if (r.mate != null) return r.mate > 0 ? `M${r.mate}` : `M${r.mate}`;
   const cp = r.score_cp / 100;
   return `${cp > 0 ? "+" : ""}${cp.toFixed(2)}`;
@@ -78,23 +67,14 @@ export default function HomePage() {
     async (fen: string, opts?: { autoPlay?: boolean }) => {
       setEngineThinking(true);
       setStatus("Chesster is thinking…");
+      // Yield so the "thinking" UI paints before the sync search blocks.
+      await new Promise((r) => setTimeout(r, 0));
       try {
-        const res = await fetch("/api/suggest", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            fen,
-            depth,
-            timeMs: 400 + depth * 450,
-            useBook: true,
-          }),
+        const data = suggestMove(fen, {
+          depth,
+          timeMs: 400 + depth * 450,
+          useBook: true,
         });
-        const data = (await res.json()) as SuggestResult;
-        if (!res.ok || data.error) {
-          setResult(null);
-          setStatus(data.error || "Engine error");
-          return null;
-        }
         setResult(data);
         if (opts?.autoPlay && data.move) {
           const board = cloneChess(fen);
@@ -121,8 +101,9 @@ export default function HomePage() {
           setStatus(data.terminal ? `Terminal: ${data.terminal}` : "No move");
         }
         return data;
-      } catch {
-        setStatus("Could not reach the engine.");
+      } catch (err) {
+        setResult(null);
+        setStatus(err instanceof Error ? err.message : "Engine error");
         return null;
       } finally {
         setEngineThinking(false);
@@ -206,19 +187,10 @@ export default function HomePage() {
     setStatus("New game — you are White.");
   };
 
-  useEffect(() => {
-    // Warm the route once so first click feels snappier
-    void fetch("/api/suggest", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fen: START_FEN, depth: 1 }),
-    }).catch(() => undefined);
-  }, []);
-
   return (
     <main className={styles.shell}>
       <header className={styles.hero}>
-        <p className={styles.eyebrow}>Classical engine · Cursor Origin</p>
+        <p className={styles.eyebrow}>Classical engine · in-browser</p>
         <h1 className={styles.brand}>Chesster</h1>
         <p className={styles.lede}>
           Play a move or drop a FEN — the alpha-beta brain answers with its best

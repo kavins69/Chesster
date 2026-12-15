@@ -85,6 +85,8 @@ const MATE_BOUND = 29_000;
 const INF = 100_000;
 /** Among non-mate root scores, treat moves within this many cp of best as equal. */
 const NEAR_BEST_CP = 25;
+/** Aspiration window around the previous iteration's score (centipawns). */
+const ASPIRATION_WINDOW = 40;
 /** Minimax has no cutoffs, so its capture extension is kept shallow to stay inside the time budget. */
 const MINIMAX_QDEPTH = 2;
 const BOOK = bookData as Record<string, string[]>;
@@ -309,6 +311,58 @@ class Searcher {
     return best;
   }
 
+  /** Root search with a shared alpha/beta window (aspiration / full). */
+  private rootWindow(
+    chess: Chess,
+    depth: number,
+    moves: Move[],
+    alpha: number,
+    beta: number,
+    algorithm: SearchAlgorithm,
+  ): {
+    best: Move | null;
+    score: number;
+    scored: { move: Move; score: number }[];
+    aborted: boolean;
+  } {
+    let bestMove: Move | null = moves[0] ?? null;
+    let bestScore = -INF;
+    let a = alpha;
+    const scored: { move: Move; score: number }[] = [];
+    let aborted = false;
+
+    for (const m of moves) {
+      if (this.timedOut()) {
+        aborted = true;
+        break;
+      }
+      chess.move(m);
+      let score: number;
+      try {
+        score =
+          algorithm === "minimax"
+            ? -this.minimax(chess, depth - 1, 1)
+            : -this.alphabeta(chess, depth - 1, -beta, -a, 1);
+      } catch {
+        chess.undo();
+        aborted = true;
+        break;
+      }
+      chess.undo();
+      scored.push({ move: m, score });
+      if (score > bestScore) {
+        bestScore = score;
+        bestMove = m;
+      }
+      if (algorithm === "alphabeta" && score > a) {
+        a = score;
+        if (a >= beta) break;
+      }
+    }
+
+    return { best: bestMove, score: bestScore, scored, aborted };
+  }
+
   search(
     fen: string,
     depthLimit: number,
@@ -361,54 +415,49 @@ class Searcher {
     try {
       for (let d = 2; d <= maxDepth; d++) {
         if (this.timedOut()) break;
-        let localBest: Move | null = null;
-        let localScore = -INF;
-        const scored: { move: Move; score: number }[] = [];
         const moves = this.orderer.ordered(
           chess.moves({ verbose: true }),
           0,
           chess.turn(),
           bestMove,
         );
-        let aborted = false;
-        for (const m of moves) {
-          if (this.timedOut()) {
-            aborted = true;
-            break;
-          }
-          chess.move(m);
-          let score: number;
-          try {
-            score =
-              algorithm === "minimax"
-                ? -this.minimax(chess, d - 1, 1)
-                : -this.alphabeta(chess, d - 1, -INF, INF, 1);
-          } catch {
-            chess.undo();
-            aborted = true;
-            break;
-          }
-          chess.undo();
-          scored.push({ move: m, score });
-          if (score > localScore) {
-            localScore = score;
-            localBest = m;
-          }
+        if (!moves.length) break;
+
+        let result =
+          algorithm === "alphabeta" && d >= 3
+            ? this.rootWindow(
+                chess,
+                d,
+                moves,
+                bestScore - ASPIRATION_WINDOW,
+                bestScore + ASPIRATION_WINDOW,
+                algorithm,
+              )
+            : this.rootWindow(chess, d, moves, -INF, INF, algorithm);
+
+        if (
+          algorithm === "alphabeta" &&
+          d >= 3 &&
+          !result.aborted &&
+          result.best &&
+          (result.score <= bestScore - ASPIRATION_WINDOW ||
+            result.score >= bestScore + ASPIRATION_WINDOW)
+        ) {
+          // Fail low/high — research with a full window.
+          result = this.rootWindow(chess, d, moves, -INF, INF, algorithm);
         }
-        if (localBest && !aborted) {
-          bestMove = localBest;
-          bestScore = localScore;
+
+        if (result.best && !result.aborted) {
+          bestMove = result.best;
+          bestScore = result.score;
           reached = d;
-          // Variety without strength loss: only near-equal non-mate lines.
-          if (Math.abs(localScore) < MATE - 100) {
-            nearBest = scored
-              .filter((s) => s.score >= localScore - NEAR_BEST_CP)
+          if (Math.abs(result.score) < MATE - 100) {
+            nearBest = result.scored
+              .filter((s) => s.score >= result.score - NEAR_BEST_CP)
               .map((s) => s.move);
           } else {
-            nearBest = [localBest];
+            nearBest = [result.best];
           }
-        } else if (localBest && reached < d - 1) {
-          // Partial deeper iteration — keep prior completed depth.
         }
         if (Math.abs(bestScore) >= MATE - 100) break;
       }

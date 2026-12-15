@@ -1,0 +1,24 @@
+{
+  "name": "chesster",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Chesster classical chess engine \u2014 web app + Python brain",
+  "scripts": {
+    "dev": "next dev -p 3456",
+    "build": "pip install -e . && next build",
+    "start": "next start -p 3456",
+    "lint": "next lint"
+  },
+  "dependencies": {
+    "chess.js": "^1.4.0",
+    "next": "^15.5.9",
+    "react": "^19.2.3",
+    "react-dom": "^19.2.3"
+  },
+  "devDependencies": {
+    "@types/node": "^25.0.3",
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
+    "typescript": "5.9.3"
+  }
+}

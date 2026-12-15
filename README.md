@@ -13,6 +13,7 @@ Classical **alpha-beta** chess engine in pure Python. Given a FEN, it returns th
 - Hand-tuned evaluation (material, PST, mobility, pawns, king safety, rook files, outposts)
 - Opening book (`data/book/starter.json` or Polyglot `.bin`)
 - CLI + library API; Docker / Dev Container (runs fully in Cursor)
+- Playable web app (Next.js UI calling the Python engine)
 
 ## Install
 
@@ -53,6 +54,17 @@ docker run --rm chesster
 docker run --rm chesster chesster suggest "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1" --time 1000
 docker run --rm chesster pytest
 ```
+
+## Web app
+
+```bash
+pip install -e .
+npm install
+npm run dev
+# open http://127.0.0.1:3456
+```
+
+Play vs engine on the board, or paste a FEN and ask for the best move.
 
 ## Dev Container
 

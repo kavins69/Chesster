@@ -243,10 +243,22 @@ class Searcher {
     let best = -INF;
     let bestMove: Move | null = null;
     let flag: TTFlag = TTFlag.Upper;
+    let moveIndex = 0;
     for (const m of moves) {
       chess.move(m);
-      const score = -this.alphabeta(chess, depth - 1, -beta, -alpha, ply + 1);
+      let score: number;
+      if (moveIndex === 0) {
+        // PVS: full window on the first (likely best) move.
+        score = -this.alphabeta(chess, depth - 1, -beta, -alpha, ply + 1);
+      } else {
+        // Null window; re-search full window only if it looks like a new PV.
+        score = -this.alphabeta(chess, depth - 1, -alpha - 1, -alpha, ply + 1);
+        if (score > alpha && score < beta) {
+          score = -this.alphabeta(chess, depth - 1, -beta, -alpha, ply + 1);
+        }
+      }
       chess.undo();
+      moveIndex++;
       if (score > best) {
         best = score;
         bestMove = m;
@@ -331,6 +343,7 @@ class Searcher {
     const scored: { move: Move; score: number }[] = [];
     let aborted = false;
 
+    let moveIndex = 0;
     for (const m of moves) {
       if (this.timedOut()) {
         aborted = true;
@@ -339,16 +352,23 @@ class Searcher {
       chess.move(m);
       let score: number;
       try {
-        score =
-          algorithm === "minimax"
-            ? -this.minimax(chess, depth - 1, 1)
-            : -this.alphabeta(chess, depth - 1, -beta, -a, 1);
+        if (algorithm === "minimax") {
+          score = -this.minimax(chess, depth - 1, 1);
+        } else if (moveIndex === 0) {
+          score = -this.alphabeta(chess, depth - 1, -beta, -a, 1);
+        } else {
+          score = -this.alphabeta(chess, depth - 1, -a - 1, -a, 1);
+          if (score > a && score < beta) {
+            score = -this.alphabeta(chess, depth - 1, -beta, -a, 1);
+          }
+        }
       } catch {
         chess.undo();
         aborted = true;
         break;
       }
       chess.undo();
+      moveIndex++;
       scored.push({ move: m, score });
       if (score > bestScore) {
         bestScore = score;

@@ -1,0 +1,48 @@
+:root {
+  --ink: #1a2418;
+  --ink-soft: #3d4a38;
+  --paper: #f3efe4;
+  --paper-deep: #e4dcc8;
+  --forest: #2f5d3a;
+  --forest-deep: #1e3d28;
+  --brass: #b08d4a;
+  --brass-bright: #d4b36a;
+  --light-sq: #e8d9b0;
+  --dark-sq: #6b8f71;
+  --danger: #8b3a2a;
+  --ok: #2f5d3a;
+  --shadow: rgba(26, 36, 24, 0.18);
+  --radius: 2px;
+  --font-display: "Fraunces", "Times New Roman", serif;
+  --font-body: "Source Sans 3", "Segoe UI", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  color: var(--ink);
+  font-family: var(--font-body);
+  background:
+    radial-gradient(1200px 600px at 10% -10%, rgba(176, 141, 74, 0.22), transparent 55%),
+    radial-gradient(900px 500px at 100% 0%, rgba(47, 93, 58, 0.18), transparent 50%),
+    linear-gradient(165deg, #f7f3ea 0%, #e8e0cc 48%, #dfe8dc 100%);
+}
+
+body {
+  min-height: 100vh;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+}
+
+a {
+  color: var(--forest);
+}

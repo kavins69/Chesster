@@ -13,3 +13,9 @@ venv/
 !data/book/.gitkeep
 .coverage
 htmlcov/
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+.DS_Store

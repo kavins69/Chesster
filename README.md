@@ -66,7 +66,7 @@ npm run dev
 
 Play vs engine on the board, or paste a FEN and ask for the best move. The search runs in the browser (no Python required for the UI).
 
-Each side (You / Opponent) has its own **Algorithm** picker — **Alpha-beta** (default) or plain **Minimax** (no cutoffs, same eval and move generation). Auto play and "Show best move" for a side use that side's choice, so you can pit the two against each other under the same depth and time limits. The TypeScript alpha-beta path uses a transposition table (chess.js Zobrist hash), killer moves and a history heuristic for move ordering, aspiration windows around the previous iteration's score, and principal variation search (PVS). PVS fail-low bounds are not used to pick best moves; the opening book prefers the listed main move (~75%) so variety does not dilute strength.
+Each side (You / Opponent) has its own **Algorithm** picker — **Alpha-beta** (default) or plain **Minimax** (no cutoffs, same eval and move generation). Auto play and "Show best move" for a side use that side's choice, so you can pit the two against each other under the same depth and time limits. The TypeScript alpha-beta path uses a transposition table (chess.js Zobrist hash), killer moves and a history heuristic for move ordering, aspiration windows around the previous iteration's score, and principal variation search (PVS). PVS fail-low bounds are not used to pick best moves; the opening book prefers the listed main move (~75%) so variety does not dilute strength. Evaluation uses correctly oriented piece-square tables (a1=0), middlegame/endgame king PSTs blended by game phase, and a light pawn-shield king-safety term so the king does not wander in the middlegame.
 
 ### Deploy (GitHub Pages)
 

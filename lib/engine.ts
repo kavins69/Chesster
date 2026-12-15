@@ -37,38 +37,60 @@ const PIECE_VALUES: Record<string, number> = {
   k: 0,
 };
 
-const PST_PAWN = [
+/** Flip rank order so literals written rank-8-first become a1=0 indexing. */
+function flipRanks(table: number[]): number[] {
+  const out = new Array<number>(64);
+  for (let r = 0; r < 8; r++) {
+    for (let f = 0; f < 8; f++) {
+      out[r * 8 + f] = table[(7 - r) * 8 + f]!;
+    }
+  }
+  return out;
+}
+
+// Tables below are written rank-8 → rank-1 (diagram order), then flipped to a1=0.
+const PST_PAWN = flipRanks([
   0, 0, 0, 0, 0, 0, 0, 0, 50, 50, 50, 50, 50, 50, 50, 50, 10, 10, 20, 30, 30, 20,
   10, 10, 5, 5, 10, 25, 25, 10, 5, 5, 0, 0, 0, 20, 20, 0, 0, 0, 5, -5, -10, 0, 0,
   -10, -5, 5, 5, 10, 10, -20, -20, 10, 10, 5, 0, 0, 0, 0, 0, 0, 0, 0,
-];
-const PST_KNIGHT = [
+]);
+const PST_KNIGHT = flipRanks([
   -50, -40, -30, -30, -30, -30, -40, -50, -40, -20, 0, 0, 0, 0, -20, -40, -30, 0,
   10, 15, 15, 10, 0, -30, -30, 5, 15, 20, 20, 15, 5, -30, -30, 0, 15, 20, 20, 15,
   0, -30, -30, 5, 10, 15, 15, 10, 5, -30, -40, -20, 0, 5, 5, 0, -20, -40, -50,
   -40, -30, -30, -30, -30, -40, -50,
-];
-const PST_BISHOP = [
+]);
+const PST_BISHOP = flipRanks([
   -20, -10, -10, -10, -10, -10, -10, -20, -10, 0, 0, 0, 0, 0, 0, -10, -10, 0, 5,
   10, 10, 5, 0, -10, -10, 5, 5, 10, 10, 5, 5, -10, -10, 0, 10, 10, 10, 10, 0,
   -10, -10, 10, 10, 10, 10, 10, 10, -10, -10, 5, 0, 0, 0, 0, 5, -10, -20, -10,
   -10, -10, -10, -10, -10, -20,
-];
-const PST_ROOK = [
+]);
+const PST_ROOK = flipRanks([
   0, 0, 0, 0, 0, 0, 0, 0, 5, 10, 10, 10, 10, 10, 10, 5, -5, 0, 0, 0, 0, 0, 0, -5,
   -5, 0, 0, 0, 0, 0, 0, -5, -5, 0, 0, 0, 0, 0, 0, -5, -5, 0, 0, 0, 0, 0, 0, -5,
   -5, 0, 0, 0, 0, 0, 0, -5, 0, 0, 0, 5, 5, 0, 0, 0,
-];
-const PST_QUEEN = [
+]);
+const PST_QUEEN = flipRanks([
   -20, -10, -10, -5, -5, -10, -10, -20, -10, 0, 0, 0, 0, 0, 0, -10, -10, 0, 5, 5,
   5, 5, 0, -10, -5, 0, 5, 5, 5, 5, 0, -5, 0, 0, 5, 5, 5, 5, 0, -5, -10, 5, 5, 5,
   5, 5, 0, -10, -10, 0, 5, 0, 0, 0, 0, -10, -20, -10, -10, -5, -5, -10, -10, -20,
-];
-const PST_KING = [
+]);
+
+/** Middlegame: stay safe on the back rank (a1=0). */
+const PST_KING_MG = flipRanks([
   -30, -40, -40, -50, -50, -40, -40, -30, -30, -40, -40, -50, -50, -40, -40, -30,
   -30, -40, -40, -50, -50, -40, -40, -30, -30, -40, -40, -50, -50, -40, -40, -30,
   -20, -30, -30, -40, -40, -30, -30, -20, -10, -20, -20, -20, -20, -20, -20, -10,
   20, 20, 0, 0, 0, 0, 20, 20, 20, 30, 10, 0, 0, 10, 30, 20,
+]);
+
+/** Endgame: centralize the king (already a1=0 oriented). */
+const PST_KING_EG = [
+  -50, -40, -30, -20, -20, -30, -40, -50, -30, -20, -10, 0, 0, -10, -20, -30, -30,
+  -10, 20, 30, 30, 20, -10, -30, -30, -10, 30, 40, 40, 30, -10, -30, -30, -10, 30,
+  40, 40, 30, -10, -30, -30, -10, 20, 30, 30, 20, -10, -30, -30, -30, 0, 0, 0, 0,
+  -30, -30, -50, -30, -30, -30, -30, -30, -30, -50,
 ];
 
 const PST: Record<string, number[]> = {
@@ -77,8 +99,15 @@ const PST: Record<string, number[]> = {
   b: PST_BISHOP,
   r: PST_ROOK,
   q: PST_QUEEN,
-  k: PST_KING,
 };
+
+const PHASE_MAX =
+  4 * PIECE_VALUES.n +
+  4 * PIECE_VALUES.b +
+  4 * PIECE_VALUES.r +
+  2 * PIECE_VALUES.q;
+const KING_SHIELD_BONUS = 10;
+const KING_OPEN_FILE_PENALTY = 14;
 
 const MATE = 30_000;
 const MATE_BOUND = 29_000;
@@ -156,11 +185,62 @@ function mirrorIndex(i: number): number {
   return i ^ 56;
 }
 
+function gamePhase(chess: Chess): number {
+  let phase = 0;
+  const board = chess.board();
+  for (let r = 0; r < 8; r++) {
+    for (let f = 0; f < 8; f++) {
+      const piece = board[r][f];
+      if (!piece || piece.type === "p" || piece.type === "k") continue;
+      phase += PIECE_VALUES[piece.type] ?? 0;
+    }
+  }
+  return PHASE_MAX > 0 ? Math.min(1, phase / PHASE_MAX) : 0;
+}
+
+function kingPst(idx: number, phase: number): number {
+  return Math.round(
+    PST_KING_MG[idx]! * phase + PST_KING_EG[idx]! * (1 - phase),
+  );
+}
+
+/** Pawn shield / open-file penalty around the king (color-relative). */
+function kingSafety(
+  board: ReturnType<Chess["board"]>,
+  kingFile: number,
+  kingRank: number,
+  color: "w" | "b",
+): number {
+  const dir = color === "w" ? 1 : -1;
+  const shieldRank = kingRank + dir;
+  let score = 0;
+  for (const df of [-1, 0, 1]) {
+    const f = kingFile + df;
+    if (f < 0 || f > 7) continue;
+    let pawnOnFile = false;
+    let shieldPawn = false;
+    for (let r = 0; r < 8; r++) {
+      const p = board[7 - r]![f]; // board row 0 = rank 8
+      if (p && p.type === "p" && p.color === color) {
+        pawnOnFile = true;
+        if (r === shieldRank) shieldPawn = true;
+      }
+    }
+    if (shieldPawn) score += KING_SHIELD_BONUS;
+    else if (!pawnOnFile) score -= KING_OPEN_FILE_PENALTY;
+  }
+  return score;
+}
+
 /** Fast static eval — no move generation (mobility is too slow in JS). */
 function evaluate(chess: Chess): number {
   const turn = chess.turn();
+  const phase = gamePhase(chess);
   let score = 0;
   const board = chess.board();
+  let wKing: { f: number; r: number } | null = null;
+  let bKing: { f: number; r: number } | null = null;
+
   for (let r = 0; r < 8; r++) {
     for (let f = 0; f < 8; f++) {
       const piece = board[r][f];
@@ -168,10 +248,27 @@ function evaluate(chess: Chess): number {
       const sq = `${String.fromCharCode(97 + f)}${8 - r}` as Square;
       let idx = sqIndex(sq);
       if (piece.color === "b") idx = mirrorIndex(idx);
-      const val = PIECE_VALUES[piece.type] + (PST[piece.type]?.[idx] ?? 0);
+
+      let val = PIECE_VALUES[piece.type] ?? 0;
+      if (piece.type === "k") {
+        val += kingPst(idx, phase);
+        if (piece.color === "w") wKing = { f, r: 8 - r };
+        else bKing = { f, r: 8 - r };
+      } else {
+        val += PST[piece.type]?.[idx] ?? 0;
+      }
       score += piece.color === "w" ? val : -val;
     }
   }
+
+  // Middlegame king safety matters most; taper with phase.
+  if (wKing) {
+    score += Math.round(kingSafety(board, wKing.f, wKing.r - 1, "w") * phase);
+  }
+  if (bKing) {
+    score -= Math.round(kingSafety(board, bKing.f, bKing.r - 1, "b") * phase);
+  }
+
   return turn === "w" ? score : -score;
 }
 

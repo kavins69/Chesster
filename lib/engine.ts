@@ -1,5 +1,6 @@
 import { Chess, type Move, type Square } from "chess.js";
 import bookData from "../data/book/starter.json";
+import { MoveOrderer } from "@/lib/moveOrder";
 import { TranspositionTable, TTFlag } from "@/lib/tt";
 
 export type SearchAlgorithm = "alphabeta" | "minimax";
@@ -106,20 +107,6 @@ function adjustMateOut(score: number, ply: number): number {
   return score;
 }
 
-function sameMove(a: Move, b: Move): boolean {
-  return a.from === b.from && a.to === b.to && a.promotion === b.promotion;
-}
-
-function preferMove(moves: Move[], prefer: Move | null): Move[] {
-  if (!prefer) return moves;
-  const i = moves.findIndex((m) => sameMove(m, prefer));
-  if (i <= 0) return moves;
-  const next = moves.slice();
-  const [hit] = next.splice(i, 1);
-  next.unshift(hit!);
-  return next;
-}
-
 function findUci(moves: Move[], uci: string): Move | null {
   const from = uci.slice(0, 2) as Square;
   const to = uci.slice(2, 4) as Square;
@@ -192,6 +179,7 @@ class Searcher {
   nodes = 0;
   private deadline = 0;
   private readonly tt = new TranspositionTable(4);
+  private readonly orderer = new MoveOrderer();
 
   private timedOut(): boolean {
     return Date.now() >= this.deadline;
@@ -244,10 +232,11 @@ class Searcher {
 
     if (depth <= 0) return this.quiesce(chess, alpha, beta, 3);
 
-    const rawMoves = orderedMoves(chess);
+    const rawMoves = chess.moves({ verbose: true });
     if (rawMoves.length === 0) return chess.isCheck() ? -MATE + ply : 0;
     const ttMove = entry?.bestMove ? findUci(rawMoves, entry.bestMove) : null;
-    const moves = preferMove(rawMoves, ttMove);
+    const turn = chess.turn();
+    const moves = this.orderer.ordered(rawMoves, ply, turn, ttMove);
 
     let best = -INF;
     let bestMove: Move | null = null;
@@ -266,6 +255,10 @@ class Searcher {
       }
       if (alpha >= beta) {
         flag = TTFlag.Lower;
+        if (!m.captured && !m.promotion) {
+          this.orderer.updateKiller(ply, m);
+          this.orderer.updateHistory(turn, m, depth);
+        }
         break;
       }
     }
@@ -332,6 +325,7 @@ class Searcher {
     this.nodes = 0;
     this.deadline = Date.now() + timeMs;
     this.tt.newSearch();
+    this.orderer.clear();
 
     let bestMove: Move | null = null;
     let bestScore = 0;
@@ -370,7 +364,12 @@ class Searcher {
         let localBest: Move | null = null;
         let localScore = -INF;
         const scored: { move: Move; score: number }[] = [];
-        const moves = preferMove(orderedMoves(chess), bestMove);
+        const moves = this.orderer.ordered(
+          chess.moves({ verbose: true }),
+          0,
+          chess.turn(),
+          bestMove,
+        );
         let aborted = false;
         for (const m of moves) {
           if (this.timedOut()) {

@@ -3,11 +3,7 @@
 import { useCallback, useMemo, useRef, useState, useTransition } from "react";
 import { Chess, type Square } from "chess.js";
 import { suggestMove, type SuggestResult } from "@/lib/engine";
-import {
-  engineActionForSide,
-  policyForTurn,
-  type SidePolicy,
-} from "@/lib/sidePolicy";
+import { sideLabel, turnForSide, type SideId } from "@/lib/sidePolicy";
 import styles from "./page.module.css";
 
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -61,12 +57,9 @@ export default function HomePage() {
   );
   const [engineThinking, setEngineThinking] = useState(false);
   const [result, setResult] = useState<SuggestResult | null>(null);
-  const [status, setStatus] = useState("Your move as White — or ask Chesster.");
-  const [you, setYou] = useState<SidePolicy>({ show: false, play: false });
-  const [opponent, setOpponent] = useState<SidePolicy>({
-    show: false,
-    play: true,
-  });
+  const [status, setStatus] = useState(
+    "Your move as White — use Auto play when you want Chesster to move.",
+  );
   const [depth, setDepth] = useState(4);
   const [pending, startTransition] = useTransition();
   const busyRef = useRef(false);
@@ -86,88 +79,77 @@ export default function HomePage() {
     );
   }, [game, selected]);
 
-  const runEngineForFen = useCallback(
-    async (
-      fen: string,
-      overrides?: { you?: SidePolicy; opponent?: SidePolicy },
-    ) => {
-      if (busyRef.current) return;
-      const board = cloneChess(fen);
-      if (board.isGameOver()) return;
+  const search = useCallback(
+    (fen: string) =>
+      suggestMove(fen, {
+        depth,
+        timeMs: 400 + depth * 450,
+        useBook: true,
+      }),
+    [depth],
+  );
 
-      const youPolicy = overrides?.you ?? you;
-      const oppPolicy = overrides?.opponent ?? opponent;
-      const policy = policyForTurn(board.turn(), youPolicy, oppPolicy);
-      const action = engineActionForSide(policy);
-      if (action === "none") return;
+  const autoPlaySide = useCallback(
+    async (side: SideId) => {
+      if (busyRef.current) return;
+      const board = cloneChess(gameFen);
+      if (board.isGameOver()) {
+        setStatus("Game is already over.");
+        return;
+      }
+      if (board.turn() !== turnForSide(side)) {
+        setStatus(
+          `Not ${sideLabel(side).toLowerCase()}'s turn — ${
+            board.turn() === "w" ? "you" : "opponent"
+          } to move.`,
+        );
+        return;
+      }
 
       busyRef.current = true;
       setEngineThinking(true);
-      setStatus("Chesster is thinking…");
+      setStatus(`Chesster is auto-playing for ${sideLabel(side)}…`);
       await new Promise((r) => setTimeout(r, 0));
 
       try {
-        const data = suggestMove(fen, {
-          depth,
-          timeMs: 400 + depth * 450,
-          useBook: true,
-        });
+        const data = search(gameFen);
         setResult(data);
-
         if (!data.move) {
           setHintMove(null);
           setStatus(data.terminal ? `Terminal: ${data.terminal}` : "No move");
           return;
         }
 
-        const from = data.move.slice(0, 2) as Square;
-        const to = data.move.slice(2, 4) as Square;
-        const sideLabel = board.turn() === "w" ? "You" : "Opponent";
-
-        if (action === "play") {
-          const { board: next, move } = applyUci(fen, data.move);
-          if (!move) {
-            setStatus("Engine move was illegal.");
-            return;
-          }
-          const nextFen = next.fen();
-          setGameFen(nextFen);
-          setFenInput(nextFen);
-          setLastMove({ from: move.from, to: move.to });
-          setHintMove(policy.show ? { from, to } : null);
-          setSelected(null);
-
-          if (next.isCheckmate()) {
-            setStatus(
-              board.turn() === "w"
-                ? "Checkmate — you (Chesster) win."
-                : "Checkmate — Chesster wins.",
-            );
-            return;
-          }
-          if (next.isDraw()) {
-            setStatus("Draw.");
-            return;
-          }
-
-          setStatus(
-            policy.show
-              ? `${sideLabel}: Chesster played ${data.move} (shown).`
-              : `${sideLabel}: Chesster played ${data.move}.`,
-          );
-
-          busyRef.current = false;
-          setEngineThinking(false);
-          await runEngineForFen(nextFen, {
-            you: youPolicy,
-            opponent: oppPolicy,
-          });
+        const { board: next, move } = applyUci(gameFen, data.move);
+        if (!move) {
+          setStatus("Engine move was illegal.");
           return;
         }
 
-        // show only
-        setHintMove({ from, to });
-        setStatus(`${sideLabel}: best move ${data.move} (${data.source})`);
+        const nextFen = next.fen();
+        setGameFen(nextFen);
+        setFenInput(nextFen);
+        setLastMove({ from: move.from, to: move.to });
+        setSelected(null);
+        setHintMove({
+          from: data.move.slice(0, 2) as Square,
+          to: data.move.slice(2, 4) as Square,
+        });
+
+        if (next.isCheckmate()) {
+          setStatus(
+            side === "you"
+              ? "Checkmate — you (Chesster) win."
+              : "Checkmate — Chesster wins for the opponent.",
+          );
+          return;
+        }
+        if (next.isDraw()) {
+          setStatus("Draw.");
+          return;
+        }
+
+        setStatus(`${sideLabel(side)}: Chesster played ${data.move}.`);
       } catch (err) {
         setResult(null);
         setHintMove(null);
@@ -177,15 +159,58 @@ export default function HomePage() {
         setEngineThinking(false);
       }
     },
-    [depth, opponent, you],
+    [gameFen, search],
+  );
+
+  const showBestForSide = useCallback(
+    async (side: SideId) => {
+      if (busyRef.current) return;
+      const board = cloneChess(gameFen);
+      if (board.isGameOver()) {
+        setStatus("Game is already over.");
+        return;
+      }
+      if (board.turn() !== turnForSide(side)) {
+        setStatus(
+          `Not ${sideLabel(side).toLowerCase()}'s turn — cannot show their move yet.`,
+        );
+        return;
+      }
+
+      busyRef.current = true;
+      setEngineThinking(true);
+      setStatus(`Chesster is finding the best move for ${sideLabel(side)}…`);
+      await new Promise((r) => setTimeout(r, 0));
+
+      try {
+        const data = search(gameFen);
+        setResult(data);
+        if (data.move) {
+          setHintMove({
+            from: data.move.slice(0, 2) as Square,
+            to: data.move.slice(2, 4) as Square,
+          });
+          setStatus(
+            `${sideLabel(side)}: best move ${data.move} (${data.source})`,
+          );
+        } else {
+          setHintMove(null);
+          setStatus(data.terminal ? `Terminal: ${data.terminal}` : "No move");
+        }
+      } catch (err) {
+        setResult(null);
+        setHintMove(null);
+        setStatus(err instanceof Error ? err.message : "Engine error");
+      } finally {
+        busyRef.current = false;
+        setEngineThinking(false);
+      }
+    },
+    [gameFen, search],
   );
 
   const onSquareClick = (sq: Square) => {
     if (engineThinking || game.isGameOver()) return;
-    // Don't allow manual moves for a side Chesster is set to play.
-    const policy = policyForTurn(game.turn(), you, opponent);
-    if (policy.play) return;
-
     const piece = game.get(sq);
 
     if (selected) {
@@ -216,8 +241,7 @@ export default function HomePage() {
           setStatus("Draw.");
           return;
         }
-        setStatus("Move played.");
-        void runEngineForFen(nextFen);
+        setStatus("Move played — Auto play for the opponent when ready.");
         return;
       }
     }
@@ -233,18 +257,16 @@ export default function HomePage() {
     startTransition(() => {
       try {
         const c = cloneChess(fenInput.trim());
-        const fen = c.fen();
-        setGameFen(fen);
+        setGameFen(c.fen());
         setSelected(null);
         setLastMove(null);
         setHintMove(null);
         setResult(null);
-        if (c.isGameOver()) {
-          setStatus("Loaded a finished position.");
-          return;
-        }
-        setStatus("Position loaded.");
-        void runEngineForFen(fen);
+        setStatus(
+          c.isGameOver()
+            ? "Loaded a finished position."
+            : "Position loaded — move or use Auto play.",
+        );
       } catch {
         setStatus("Invalid FEN.");
       }
@@ -259,43 +281,10 @@ export default function HomePage() {
     setHintMove(null);
     setResult(null);
     setStatus("New game — you are White.");
-    void runEngineForFen(START_FEN);
   };
 
-  const suggestNow = () => {
-    void (async () => {
-      if (busyRef.current || game.isGameOver()) return;
-      busyRef.current = true;
-      setEngineThinking(true);
-      setStatus("Chesster is thinking…");
-      await new Promise((r) => setTimeout(r, 0));
-      try {
-        const data = suggestMove(gameFen, {
-          depth,
-          timeMs: 400 + depth * 450,
-          useBook: true,
-        });
-        setResult(data);
-        if (data.move) {
-          setHintMove({
-            from: data.move.slice(0, 2) as Square,
-            to: data.move.slice(2, 4) as Square,
-          });
-          setStatus(`Best move: ${data.move} (${data.source})`);
-        } else {
-          setHintMove(null);
-          setStatus(data.terminal ? `Terminal: ${data.terminal}` : "No move");
-        }
-      } catch (err) {
-        setResult(null);
-        setHintMove(null);
-        setStatus(err instanceof Error ? err.message : "Engine error");
-      } finally {
-        busyRef.current = false;
-        setEngineThinking(false);
-      }
-    })();
-  };
+  const yourTurn = !game.isGameOver() && game.turn() === "w";
+  const opponentTurn = !game.isGameOver() && game.turn() === "b";
 
   return (
     <main className={styles.shell}>
@@ -417,71 +406,46 @@ export default function HomePage() {
 
           <div className={styles.panelBlock}>
             <h2 className={styles.panelTitle}>You (White)</h2>
-            <p className={styles.meta}>What Chesster does on your turns</p>
-            <label className={styles.check}>
-              <input
-                type="checkbox"
-                checked={you.show}
-                onChange={(e) => {
-                  const next = { ...you, show: e.target.checked };
-                  setYou(next);
-                  void runEngineForFen(gameFen, { you: next });
-                }}
-              />
-              Show best move
-            </label>
-            <label className={styles.check}>
-              <input
-                type="checkbox"
-                checked={you.play}
-                onChange={(e) => {
-                  const next = { ...you, play: e.target.checked };
-                  setYou(next);
-                  void runEngineForFen(gameFen, { you: next });
-                }}
-              />
-              Make best move
-            </label>
+            <p className={styles.meta}>Only active on your turn</p>
+            <div className={styles.row}>
+              <button
+                type="button"
+                className={styles.btn}
+                disabled={engineThinking || !yourTurn}
+                onClick={() => void showBestForSide("you")}
+              >
+                Show best move
+              </button>
+              <button
+                type="button"
+                className={styles.btnPrimary}
+                disabled={engineThinking || !yourTurn}
+                onClick={() => void autoPlaySide("you")}
+              >
+                Auto play
+              </button>
+            </div>
           </div>
 
           <div className={styles.panelBlock}>
             <h2 className={styles.panelTitle}>Opponent (Black)</h2>
-            <p className={styles.meta}>What Chesster does on their turns</p>
-            <label className={styles.check}>
-              <input
-                type="checkbox"
-                checked={opponent.show}
-                onChange={(e) => {
-                  const next = { ...opponent, show: e.target.checked };
-                  setOpponent(next);
-                  void runEngineForFen(gameFen, { opponent: next });
-                }}
-              />
-              Show best move
-            </label>
-            <label className={styles.check}>
-              <input
-                type="checkbox"
-                checked={opponent.play}
-                onChange={(e) => {
-                  const next = { ...opponent, play: e.target.checked };
-                  setOpponent(next);
-                  void runEngineForFen(gameFen, { opponent: next });
-                }}
-              />
-              Make best move
-            </label>
-          </div>
-
-          <div className={styles.panelBlock}>
+            <p className={styles.meta}>Only active on their turn</p>
             <div className={styles.row}>
               <button
                 type="button"
-                className={styles.btnPrimary}
-                disabled={engineThinking}
-                onClick={suggestNow}
+                className={styles.btn}
+                disabled={engineThinking || !opponentTurn}
+                onClick={() => void showBestForSide("opponent")}
               >
-                {engineThinking ? "Thinking…" : "Suggest best move now"}
+                Show best move
+              </button>
+              <button
+                type="button"
+                className={styles.btnPrimary}
+                disabled={engineThinking || !opponentTurn}
+                onClick={() => void autoPlaySide("opponent")}
+              >
+                Auto play
               </button>
             </div>
           </div>

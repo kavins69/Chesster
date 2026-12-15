@@ -25,3 +25,22 @@ jobs:
       - name: CLI smoke
         run: |
           chesster suggest "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1" --time 500 --json
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Build static web app
+        env:
+          NEXT_PUBLIC_BASE_PATH: /Chesster
+        run: |
+          npm ci
+          npm run build

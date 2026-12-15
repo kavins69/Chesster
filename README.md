@@ -1,10 +1,9 @@
 # Chesster
 
-Classical **alpha-beta** chess engine in pure Python. Given a FEN, it returns the next best move (UCI), score, and principal variation.
+Classical **alpha-beta** chess engine in pure Python, plus a playable in-browser web app.
 
-- **Home (Cursor Origin):** https://cursor.com/codebase/kavin-r/Chesster
-- **GitHub mirror:** https://github.com/kavins69/Chesster
-- **Live app:** https://chesster.apps.grok.bot
+- **Repository:** https://github.com/kavins69/Chesster
+- **Live web app (GitHub Pages):** https://kavins69.github.io/Chesster/
 
 ## Features
 
@@ -14,8 +13,8 @@ Classical **alpha-beta** chess engine in pure Python. Given a FEN, it returns th
 - Transposition table, MVV-LVA / killers / history / promotions move ordering
 - Hand-tuned evaluation (material, PST, mobility, pawns, king safety, rook files, outposts)
 - Opening book (`data/book/starter.json` or Polyglot `.bin`)
-- CLI + library API; Docker / Dev Container (runs fully in Cursor)
-- Playable web app (Next.js UI calling the Python engine)
+- CLI + library API; Docker / Dev Container
+- Playable web app (Next.js static UI with a TypeScript engine port)
 
 ## Install
 
@@ -48,7 +47,7 @@ chesster suggest "<FEN>" --depth 6 --no-book --json
 pytest
 ```
 
-## Docker (in Cursor / local)
+## Docker
 
 ```bash
 docker build -t chesster .
@@ -60,27 +59,22 @@ docker run --rm chesster pytest
 ## Web app
 
 ```bash
-pip install -e .
 npm install
 npm run dev
 # open http://127.0.0.1:3456
 ```
 
-Play vs engine on the board, or paste a FEN and ask for the best move.
+Play vs engine on the board, or paste a FEN and ask for the best move. The search runs in the browser (no Python required for the UI).
 
-## Publish (Cursor App)
+### Deploy (GitHub Pages)
 
-Merges into `main` on GitHub run [Publish Cursor App](.github/workflows/publish-cursor-app.yml), which starts a Cursor Cloud Agent to republish https://chesster.apps.grok.bot.
+Merges into `main` run [Deploy Pages](.github/workflows/deploy-pages.yml).
 
-1. Create an API key at [Cursor Dashboard → Integrations](https://cursor.com/dashboard?tab=integrations).
-2. Add it as repository secret `CURSOR_API_KEY` on https://github.com/kavins69/Chesster (Settings → Secrets and variables → Actions).
-3. Merge a PR into `main`, or run the workflow manually (Actions → Publish Cursor App → Run workflow).
-
-Alternative (no GitHub secret): create a [Cursor Automation](https://cursor.com/automations/new) on `kavins69/Chesster` with trigger **Source control: PR merged** (or **Push to branch** `main`) and prompt from `.cursor/publish-app.md`.
+One-time repo setup: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
 
 ## Dev Container
 
-Open this Origin repo in Cursor with the included `.devcontainer/` — it builds from the same `Dockerfile`, then use `pytest` / `chesster suggest "..."`.
+Open this repo in Cursor/VS Code with `.devcontainer/` — it builds from the same `Dockerfile`, then use `pytest` / `chesster suggest "..."`.
 
 ## Layout
 
@@ -94,7 +88,7 @@ Open this Origin repo in Cursor with the included `.devcontainer/` — it builds
 | `chesster/see.py` | Static exchange evaluation |
 | `chesster/book.py` | Opening book |
 | `chesster/cli.py` | CLI |
+| `lib/engine.ts` | In-browser TypeScript engine for the web app |
+| `app/` | Next.js UI (static export) |
 | `data/book/` | Starter opening book |
 | `docs/superpowers/specs/` | Design specification |
-
-<!-- cursor-app-publish-refresh -->

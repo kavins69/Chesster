@@ -2,7 +2,9 @@
 
 Classical **alpha-beta** chess engine in pure Python. Given a FEN, it returns the next best move (UCI), score, and principal variation.
 
-**Home (Cursor Origin):** https://cursor.com/codebase/kavin-r/Chesster
+- **Home (Cursor Origin):** https://cursor.com/codebase/kavin-r/Chesster
+- **GitHub mirror:** https://github.com/kavins69/Chesster
+- **Live app:** https://chesster.apps.grok.bot
 
 ## Features
 

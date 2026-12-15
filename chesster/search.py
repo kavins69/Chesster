@@ -10,12 +10,15 @@ import chess.polyglot
 
 from chesster.eval import PIECE_VALUES, evaluate
 from chesster.move_order import MoveOrderer
+from chesster.see import see
 from chesster.tt import TTFlag, TranspositionTable
 
 MATE_SCORE = 30_000
 MATE_BOUND = 29_000
 MAX_DEPTH = 64
 INF = 100_000
+ASPIRATION_WINDOW = 40
+RFP_MARGIN = 80  # reverse futility margin per depth
 
 
 class SearchTimeout(Exception):
@@ -102,13 +105,17 @@ class Engine:
             moves = self.orderer.ordered_moves(board, ply, captures_only=True)
 
         for move in moves:
-            if not board.is_check() and not board.is_capture(move) and not board.is_en_passant(move):
+            in_check = board.is_check()
+            if not in_check and not board.is_capture(move) and not board.is_en_passant(move):
                 continue
-            if not board.is_check():
+            if not in_check:
                 victim = board.piece_at(move.to_square)
                 if victim is not None:
                     if stand_pat + PIECE_VALUES.get(victim.piece_type, 0) + 200 < alpha:
                         continue
+                # Skip clearly losing captures (SEE)
+                if see(board, move) < 0:
+                    continue
 
             board.push(move)
             score = -self.quiesce(board, -beta, -alpha, ply + 1)
@@ -172,18 +179,31 @@ class Engine:
         if depth <= 0:
             return self.quiesce(board, alpha, beta, ply)
 
-        # Null-move pruning
+        static_eval = evaluate(board)
+
+        # Reverse futility pruning: if eval is far above beta, fail high early
+        if (
+            not in_check
+            and depth <= 3
+            and abs(beta) < MATE_BOUND
+            and static_eval - RFP_MARGIN * depth >= beta
+        ):
+            return static_eval
+
+        # Null-move pruning (R = 2 + depth/4)
         if (
             allow_null
             and depth >= 3
             and not in_check
+            and static_eval >= beta
             and any(
                 board.pieces(pt, board.turn)
                 for pt in (chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN)
             )
         ):
+            R = 2 + depth // 4
             board.push(chess.Move.null())
-            null_score = -self.alphabeta(board, depth - 3, -beta, -beta + 1, ply + 1, False)
+            null_score = -self.alphabeta(board, depth - 1 - R, -beta, -beta + 1, ply + 1, False)
             board.pop()
             if null_score >= beta:
                 return beta
@@ -197,6 +217,15 @@ class Engine:
         for move in moves:
             move_count += 1
             is_capture = board.is_capture(move) or board.is_en_passant(move)
+            # Skip losing captures at shallow depths when not in check
+            if (
+                not in_check
+                and is_capture
+                and depth <= 2
+                and see(board, move) < -50
+            ):
+                continue
+
             board.push(move)
             gives_check = board.is_check()
             reduction = 0
@@ -208,7 +237,9 @@ class Engine:
                 and not is_capture
                 and move.promotion is None
             ):
-                reduction = 1
+                # Late-move reduction: deeper cuts for later quiet moves
+                reduction = 1 + (1 if move_count > 6 and depth >= 5 else 0)
+                reduction = min(reduction, depth - 1)
             score = -self.alphabeta(board, depth - 1 - reduction, -beta, -alpha, ply + 1)
             if reduction and score > alpha:
                 score = -self.alphabeta(board, depth - 1, -beta, -alpha, ply + 1)
@@ -267,36 +298,57 @@ class Engine:
         board: chess.Board,
         depth: int,
         ordered: list[chess.Move],
+        alpha: int = -INF,
+        beta: int = INF,
     ) -> tuple[chess.Move, int]:
         """Search root moves explicitly; return (best_move, score)."""
+        return self._root_search_window(board, depth, ordered, alpha, beta)
+
+    def _root_search_window(
+        self,
+        board: chess.Board,
+        depth: int,
+        ordered: list[chess.Move],
+        alpha: int,
+        beta: int,
+    ) -> tuple[chess.Move, int]:
+        """Root search with an explicit alpha/beta window (aspiration)."""
         best_move = ordered[0]
         best_score = -INF
-        alpha = -INF
-        beta = INF
+        a = alpha
 
         for i, move in enumerate(ordered):
             board.push(move)
             if depth == 1:
-                score = -self.quiesce(board, -beta, -alpha, 1)
+                score = -self.quiesce(board, -beta, -a, 1)
             else:
                 # PVS: full window for first move, then null window
                 if i == 0:
-                    score = -self.alphabeta(board, depth - 1, -beta, -alpha, 1)
+                    score = -self.alphabeta(board, depth - 1, -beta, -a, 1)
                 else:
-                    score = -self.alphabeta(board, depth - 1, -alpha - 1, -alpha, 1)
-                    if score > alpha:
-                        score = -self.alphabeta(board, depth - 1, -beta, -alpha, 1)
+                    score = -self.alphabeta(board, depth - 1, -a - 1, -a, 1)
+                    if score > a:
+                        score = -self.alphabeta(board, depth - 1, -beta, -a, 1)
             board.pop()
 
             if score > best_score:
                 best_score = score
                 best_move = move
-                if score > alpha:
-                    alpha = score
+                if score > a:
+                    a = score
+                    if a >= beta:
+                        break
 
         key = _zobrist(board)
-        self.tt.store(key, depth, self._adjust_mate_in(best_score, 0), TTFlag.EXACT, best_move.uci())
+        # Only store EXACT when we searched inside a full-ish window
+        flag = TTFlag.EXACT
+        if best_score <= alpha:
+            flag = TTFlag.UPPER
+        elif best_score >= beta:
+            flag = TTFlag.LOWER
+        self.tt.store(key, depth, self._adjust_mate_in(best_score, 0), flag, best_move.uci())
         return best_move, best_score
+
 
     def search(
         self,
@@ -309,6 +361,7 @@ class Engine:
         self._stop = False
         self._check_counter = 0
         self.tt.new_search()
+        self.orderer.clear()
 
         if depth is not None:
             max_depth = depth
@@ -330,9 +383,17 @@ class Engine:
 
         try:
             for d in range(1, max_depth + 1):
-                # Prefer previous best first
                 ordered = self.orderer.ordered_moves(board, 0, best_move if d > 1 else None)
-                move, score = self._root_search(board, d, ordered)
+                if d <= 2:
+                    move, score = self._root_search(board, d, ordered)
+                else:
+                    # Aspiration window around previous score
+                    alpha = best_score - ASPIRATION_WINDOW
+                    beta = best_score + ASPIRATION_WINDOW
+                    move, score = self._root_search_window(board, d, ordered, alpha, beta)
+                    if score <= alpha or score >= beta:
+                        # Research full window on fail
+                        move, score = self._root_search(board, d, ordered)
                 best_move = move
                 best_score = score
                 completed_depth = d

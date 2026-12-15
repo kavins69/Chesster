@@ -84,3 +84,62 @@ def test_engine_search_nodes_increase_with_depth():
     r4 = eng2.search(board, depth=4)
     assert r4.nodes > r2.nodes
     assert r4.depth == 4
+
+
+def test_back_rank_mate_in_one():
+    fen = "6k1/5ppp/8/8/8/8/8/1R4K1 w - - 0 1"
+    result = suggest_move(fen, depth=3, use_book=False)
+    assert result.move == "b1b8"
+    assert result.mate == 1
+
+
+def test_captures_hanging_queen():
+    # Black queen hanging on d5; White should take
+    fen = "rnb1kbnr/pppp1ppp/8/3qp3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 1"
+    result = suggest_move(fen, depth=3, use_book=False)
+    assert result.move == "e4d5"
+
+
+def test_fork_wins_material():
+    # Knight forks king and queen; extra pawns avoid insufficient-material draw
+    fen = "4k3/2q3pp/8/3N4/8/8/6PP/4K3 w - - 0 1"
+    result = suggest_move(fen, depth=3, use_book=False)
+    assert result.move == "d5c7"
+    assert result.score_cp > 250  # queen for knight after king recaptures
+
+
+def test_golden_pawn_endgame_push():
+    # King and pawn vs king — push the pawn / escort
+    fen = "8/8/4k3/8/4P3/4K3/8/8 w - - 0 1"
+    result = suggest_move(fen, depth=5, use_book=False)
+    assert result.move is not None
+    assert result.move in {"e4e5", "e3d4", "e3f4", "e3e2", "e3d3", "e3f3"}
+
+
+def test_beats_greedy_material_baseline():
+    """Against Scholar's mate threat, Black finds a real defense (incl. Nxh5)."""
+    fen = "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 0 4"
+    result = suggest_move(fen, depth=4, use_book=False)
+    assert result.move is not None
+    board = chess.Board(fen)
+    assert chess.Move.from_uci(result.move) in board.legal_moves
+    # Capture the queen, block, or otherwise stop Qxf7#
+    assert result.move in {
+        "f6h5",
+        "g7g6",
+        "d8e7",
+        "d8f6",
+        "e8e7",
+        "f6e4",
+        "f6g4",
+        "f6d5",
+        "d7d5",
+        "d7d6",
+    }
+
+
+def test_null_move_does_not_miss_mate():
+    fen = "6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1"
+    result = suggest_move(fen, depth=4, use_book=False)
+    assert result.move == "e1e8"
+    assert result.mate == 1

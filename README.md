@@ -5,9 +5,10 @@ Classical **alpha-beta** chess engine in pure Python. Given a FEN, it returns th
 ## Features
 
 - Rules via [`python-chess`](https://python-chess.readthedocs.io/)
-- Iterative deepening + alpha-beta + quiescence
-- Transposition table, MVV-LVA / killers / history move ordering
-- Hand-tuned evaluation (material, PST, mobility, pawns, king safety)
+- Iterative deepening + alpha-beta + quiescence (checks in qsearch)
+- Null-move pruning, LMR, reverse futility, aspiration windows, SEE capture pruning
+- Transposition table, MVV-LVA / killers / history / promotions move ordering
+- Hand-tuned evaluation (material, PST, mobility, pawns, king safety, rook files, outposts)
 - Opening book (`data/book/starter.json` or Polyglot `.bin`)
 - CLI + library API; Docker / Dev Container / GitHub Actions
 
@@ -59,6 +60,7 @@ docker run --rm chesster chesster suggest "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RN
 | `chesster/eval.py` | Static evaluation |
 | `chesster/tt.py` | Transposition table |
 | `chesster/move_order.py` | Move ordering |
+| `chesster/see.py` | Static exchange evaluation |
 | `chesster/book.py` | Opening book |
 | `chesster/cli.py` | CLI |
 | `data/book/` | Starter opening book |

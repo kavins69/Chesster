@@ -53,3 +53,16 @@ textarea {
 a {
   color: var(--forest);
 }
+
+body.menu-open {
+  overflow: hidden;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  overflow-x: hidden;
+}
+
+body {
+  overflow-x: hidden;
+}

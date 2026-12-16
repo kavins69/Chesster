@@ -152,6 +152,7 @@ export default function HomePage() {
   const [opponentAlgorithm, setOpponentAlgorithm] =
     useState<SearchAlgorithm>(DEFAULT_ALGORITHM);
   const [depth, setDepth] = useState(4);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [pending, startTransition] = useTransition();
   const busyRef = useRef(false);
   const youAutoRef = useRef(youAutoPlay);
@@ -419,6 +420,7 @@ export default function HomePage() {
   };
 
   const loadFen = () => {
+    setMenuOpen(false);
     startTransition(() => {
       try {
         const c = boardWithHistory(fenInput.trim());
@@ -441,6 +443,7 @@ export default function HomePage() {
   };
 
   const reset = () => {
+    setMenuOpen(false);
     setStartFen(START_FEN);
     setHistoryUci([]);
     setFenInput(START_FEN);
@@ -454,13 +457,44 @@ export default function HomePage() {
   const yourTurn = !game.isGameOver() && game.turn() === "w";
   const opponentTurn = !game.isGameOver() && game.turn() === "b";
 
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    const onResize = () => {
+      if (window.innerWidth > 860) setMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("resize", onResize);
+    document.body.classList.add("menu-open");
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", onResize);
+      document.body.classList.remove("menu-open");
+    };
+  }, [menuOpen]);
+
   return (
     <main className={styles.shell}>
       <header className={styles.hero}>
-        <h1 className={styles.brand}>Chesster</h1>
-        <p className={styles.lede}>
-          Play a move or drop a FEN — Chesster answers with its best line.
-        </p>
+        <div className={styles.heroText}>
+          <h1 className={styles.brand}>Chesster</h1>
+          <p className={styles.lede}>
+            Play a move or drop a FEN — Chesster answers with its best line.
+          </p>
+        </div>
+        <button
+          type="button"
+          className={styles.menuBtn}
+          aria-label="Open menu"
+          aria-expanded={menuOpen}
+          aria-controls="chesster-menu"
+          onClick={() => setMenuOpen(true)}
+        >
+          <span className={styles.menuIcon} aria-hidden="true" />
+          <span>Menu</span>
+        </button>
       </header>
 
       <section className={styles.stage} aria-label="Board and controls">
@@ -625,7 +659,32 @@ export default function HomePage() {
           </p>
         </div>
 
-        <aside className={styles.panel}>
+        <div
+          className={[styles.backdrop, menuOpen ? styles.backdropOpen : ""]
+            .filter(Boolean)
+            .join(" ")}
+          onClick={() => setMenuOpen(false)}
+          aria-hidden="true"
+        />
+
+        <aside
+          id="chesster-menu"
+          className={[styles.panel, menuOpen ? styles.panelOpen : ""]
+            .filter(Boolean)
+            .join(" ")}
+          aria-label="Game menu"
+        >
+          <div className={styles.panelHead}>
+            <h2 className={styles.panelHeadTitle}>Menu</h2>
+            <button
+              type="button"
+              className={styles.closeBtn}
+              aria-label="Close menu"
+              onClick={() => setMenuOpen(false)}
+            >
+              ×
+            </button>
+          </div>
           <div className={styles.panelBlock}>
             <label className={styles.label} htmlFor="fen">
               Position (FEN)
@@ -697,7 +756,10 @@ export default function HomePage() {
                 type="button"
                 className={styles.btn}
                 disabled={engineThinking || !yourTurn || youAutoPlay}
-                onClick={() => void showBestForSide("you")}
+                onClick={() => {
+                  setMenuOpen(false);
+                  void showBestForSide("you");
+                }}
               >
                 Show best move
               </button>
@@ -707,6 +769,7 @@ export default function HomePage() {
                 aria-pressed={youAutoPlay}
                 disabled={engineThinking}
                 onClick={() => {
+                  setMenuOpen(false);
                   setYouAutoPlay((on) => {
                     const next = !on;
                     setStatus(
@@ -744,7 +807,10 @@ export default function HomePage() {
                 type="button"
                 className={styles.btn}
                 disabled={engineThinking || !opponentTurn || opponentAutoPlay}
-                onClick={() => void showBestForSide("opponent")}
+                onClick={() => {
+                  setMenuOpen(false);
+                  void showBestForSide("opponent");
+                }}
               >
                 Show best move
               </button>
@@ -754,6 +820,7 @@ export default function HomePage() {
                 aria-pressed={opponentAutoPlay}
                 disabled={engineThinking}
                 onClick={() => {
+                  setMenuOpen(false);
                   setOpponentAutoPlay((on) => {
                     const next = !on;
                     setStatus(

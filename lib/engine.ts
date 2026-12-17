@@ -1,5 +1,11 @@
 import { Chess, type Move as ChessMove, type Square } from "chess.js";
 import {
+  BISHOP_PAIR,
+  mobility,
+  pawnStructure,
+  rookActivity,
+} from "@/lib/evalTerms";
+import {
   boardKey,
   generateMoves,
   generatePseudoMoves,
@@ -145,9 +151,35 @@ export type SearchFeatures = {
   lmr: boolean;
   /** Reverse futility pruning: static eval far above beta at shallow depth. */
   rfp: boolean;
+  /** Evaluation: doubled / isolated / protected / passed pawns. */
+  evalPawns: boolean;
+  /** Evaluation: bishop pair, rooks on open files and the seventh. */
+  evalPieces: boolean;
+  /** Evaluation: piece mobility. */
+  evalMobility: boolean;
 };
 
-export const DEFAULT_FEATURES: SearchFeatures = { nmp: true, lmr: true, rfp: true };
+export const DEFAULT_FEATURES: SearchFeatures = {
+  nmp: true,
+  lmr: true,
+  rfp: true,
+  evalPawns: true,
+  evalPieces: true,
+  evalMobility: false,
+};
+
+/** Evaluation switches read by `evaluate`; set at the start of each search. */
+const evalFlags = { pawns: true, pieces: true, mobility: false };
+
+export function setEvalFlags(f: {
+  pawns: boolean;
+  pieces: boolean;
+  mobility: boolean;
+}) {
+  evalFlags.pawns = f.pawns;
+  evalFlags.pieces = f.pieces;
+  evalFlags.mobility = f.mobility;
+}
 
 const RFP_MARGIN = 120;
 const LMR_FULL_MOVES = 3;
@@ -363,6 +395,7 @@ const VALUE_BY_IDX = [
 ];
 /** Per colour (0 = white, 1 = black) and file: bitmask of ranks holding that colour's pawns. */
 const pawnRanks = new Uint8Array(16);
+const rooks = new Int16Array(32);
 
 /**
  * Static eval in one pass over chess.js's 0x88 board: no allocation, no square
@@ -375,6 +408,9 @@ export function evaluate(chess: Chess): number {
   let nonPawn = 0;
   let wKingSq = -1;
   let bKingSq = -1;
+  let wBishops = 0;
+  let bBishops = 0;
+  let rookCount = 0;
 
   for (let sq = 0; sq < 128; sq++) {
     if (sq & 0x88) {
@@ -399,10 +435,35 @@ export function evaluate(chess: Chess): number {
       pawnRanks[(white ? 0 : 8) + file]! |= 1 << rank;
     } else {
       nonPawn += VALUE_BY_IDX[t]!;
+      if (evalFlags.mobility) {
+        const mob = mobility(board, sq, piece.type, white);
+        score += white ? mob : -mob;
+      }
+      if (t === 2) {
+        if (white) wBishops++;
+        else bBishops++;
+      } else if (t === 3) {
+        rooks[rookCount++] = sq | (white ? 0x100 : 0);
+      }
     }
   }
 
   const phase = PHASE_MAX > 0 ? Math.min(1, nonPawn / PHASE_MAX) : 0;
+
+  if (evalFlags.pawns) {
+    score += pawnStructure(pawnRanks, 0, phase) - pawnStructure(pawnRanks, 1, phase);
+  }
+  if (evalFlags.pieces) {
+    if (wBishops >= 2) score += BISHOP_PAIR;
+    if (bBishops >= 2) score -= BISHOP_PAIR;
+    for (let i = 0; i < rookCount; i++) {
+      const v = rooks[i]!;
+      const white = (v & 0x100) !== 0;
+      const sq = v & 0xff;
+      const act = rookActivity(pawnRanks, white ? 0 : 1, sq & 7, 7 - (sq >> 4));
+      score += white ? act : -act;
+    }
+  }
 
   if (wKingSq >= 0) {
     const rank = 7 - (wKingSq >> 4);
@@ -417,7 +478,7 @@ export function evaluate(chess: Chess): number {
     score -= Math.round(fastKingSafety(file, rank, 1) * phase);
   }
 
-  return chess.turn() === "w" ? score : -score;
+  return chess.turn() === "w" ? score : 0 - score;
 }
 
 function fastKingSafety(kingFile: number, kingRank: number, side: 0 | 1): number {
@@ -473,7 +534,7 @@ export function evaluateReference(chess: Chess): number {
     score -= Math.round(kingSafety(board, bKing.f, bKing.r - 1, "b") * phase);
   }
 
-  return turn === "w" ? score : -score;
+  return turn === "w" ? score : 0 - score;
 }
 
 function moveScore(m: Move): number {
@@ -509,6 +570,11 @@ class Searcher {
 
   constructor(features: Partial<SearchFeatures> = {}) {
     this.features = { ...DEFAULT_FEATURES, ...features };
+    setEvalFlags({
+      pawns: this.features.evalPawns,
+      pieces: this.features.evalPieces,
+      mobility: this.features.evalMobility,
+    });
   }
 
   private timedOut(): boolean {

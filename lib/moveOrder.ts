@@ -33,8 +33,12 @@ export class MoveOrderer {
     Array.from({ length: 64 }, () => Array(64).fill(0)),
   ];
 
+  /** Clear killers each search; keep history so successive moves in a game warm up. */
   clear() {
     this.killers = Array.from({ length: MAX_PLY }, () => [null, null]);
+  }
+
+  clearHistory() {
     this.history = [
       Array.from({ length: 64 }, () => Array(64).fill(0)),
       Array.from({ length: 64 }, () => Array(64).fill(0)),

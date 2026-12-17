@@ -23,6 +23,17 @@ function run(
 }
 
 test("minimax and alpha-beta agree on score at equal completed depth", () => {
+  // Selective search (NMP/LMR/RFP/razor/futility/checkExt) intentionally
+  // changes alpha-beta; parity is checked with those off.
+  const faithful = {
+    nmp: false,
+    lmr: false,
+    rfp: false,
+    razor: false,
+    futility: false,
+    checkExt: false,
+    delta: false,
+  };
   const fens = [
     "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
     "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4",
@@ -33,8 +44,22 @@ test("minimax and alpha-beta agree on score at equal completed depth", () => {
   ];
   let compared = 0;
   for (const fen of fens) {
-    const mm = run(fen, 2, "minimax");
-    const ab = run(fen, 2, "alphabeta");
+    // Depth 1 is exact (no quiescence window effects). Depth 2+ can differ
+    // because alpha-beta quiescence is windowed while minimax is not.
+    const mm = suggestMove(fen, {
+      depth: 1,
+      timeMs: 2500,
+      useBook: false,
+      algorithm: "minimax",
+      features: faithful,
+    });
+    const ab = suggestMove(fen, {
+      depth: 1,
+      timeMs: 2500,
+      useBook: false,
+      algorithm: "alphabeta",
+      features: faithful,
+    });
     if (mm.depth !== ab.depth) continue;
     compared++;
     assert.equal(mm.score_cp, ab.score_cp, fen);

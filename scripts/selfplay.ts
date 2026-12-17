@@ -52,7 +52,7 @@ function play(opening: string[], white: Partial<SearchFeatures>, black: Partial<
   while (!board.isGameOver() && history.length < MAX_PLY) {
     const side = board.turn();
     const r = suggestMove(START, {
-      depth: 8,
+      depth: 16,
       timeMs,
       useBook: false,
       features: side === "w" ? white : black,

@@ -31,10 +31,12 @@ const games = num("games", 20);
 const timeMs = num("time", 200);
 let seed = num("seed", 1);
 const MAX_PLY = num("maxply", 200);
+const openPlies = num("openings", 6);
 const sfElo = arg("sf-elo");
 const sfSkill = arg("sf-skill");
 const sfDepth = arg("sf-depth");
 const sfNodes = arg("sf-nodes");
+const useBook = arg("book") === "1" || arg("book") === "true";
 const sfPath = arg("sf-path") ?? (existsSync("/usr/games/stockfish") ? "/usr/games/stockfish" : "stockfish");
 const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
@@ -71,7 +73,7 @@ async function play(sf: UciClient, opening: string[], chessterWhite: boolean): P
     let move: string | null;
     let cp: number;
     if (chessterToMove) {
-      const r = suggestMove(START, { depth: 8, timeMs, useBook: false, historyUci: history });
+      const r = suggestMove(START, { depth: 16, timeMs, useBook, historyUci: history });
       move = r.move;
       cp = r.mate !== null ? (r.mate >= 0 ? 10000 : -10000) : r.score_cp;
     } else {
@@ -104,7 +106,7 @@ async function main(): Promise<void> {
 
   let w = 0, d = 0, l = 0;
   for (let g = 0; g < games / 2; g++) {
-    const opening = randomOpening(6);
+    const opening = randomOpening(openPlies);
     for (const white of [true, false]) {
       const s = await play(sf, opening, white);
       if (s > 0) w++;

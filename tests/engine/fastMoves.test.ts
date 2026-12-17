@@ -4,8 +4,10 @@ import { Chess } from "chess.js";
 import {
   boardKey,
   generateMoves,
+  generatePseudoMoves,
   makeMove,
   makeNullMove,
+  tryMakeMove,
   unmakeMove,
   unmakeNullMove,
 } from "../../lib/fastMoves";
@@ -82,5 +84,24 @@ test("null move flips side in the hash and restores everything on undo", () => {
     unmakeNullMove(c, saved);
     assert.equal(c.fen(), fen0);
     assert.equal(boardKey(c), key0);
+  }
+});
+
+function lazyPerft(c: Chess, depth: number): number {
+  let n = 0;
+  for (const m of generatePseudoMoves(c)) {
+    if (!tryMakeMove(c, m)) continue;
+    n += depth === 1 ? 1 : lazyPerft(c, depth - 1);
+    unmakeMove(c);
+  }
+  return n;
+}
+
+test("pseudo-legal generation + lazy legality equals legal perft(3)", () => {
+  for (const fen of FENS) {
+    const c = new Chess(fen);
+    const fen0 = c.fen();
+    assert.equal(lazyPerft(c, 3), publicPerft(new Chess(fen), 3), fen);
+    assert.equal(c.fen(), fen0);
   }
 });

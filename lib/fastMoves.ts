@@ -28,6 +28,8 @@ type Raw = {
   _makeMove(move: unknown): void;
   _undoMove(): unknown;
   _epKey(): bigint;
+  _isKingAttacked(color: "w" | "b"): boolean;
+  _board: ({ type: PieceSymbol; color: "w" | "b" } | undefined)[];
   _turn: "w" | "b";
   _hash: bigint;
 };
@@ -43,7 +45,20 @@ const SQUARES_0x88: string[] = (() => {
 })();
 
 export function generateMoves(chess: Chess): Move[] {
-  const raw = (chess as unknown as Raw)._moves({ legal: true });
+  return generate(chess, true);
+}
+
+/**
+ * Pseudo-legal moves (may leave the mover's king attacked). Castling is still
+ * validated. Pair with `tryMakeMove`, which rejects illegal moves lazily, so
+ * nodes that cut off early never pay to legality-check every move.
+ */
+export function generatePseudoMoves(chess: Chess): Move[] {
+  return generate(chess, false);
+}
+
+function generate(chess: Chess, legal: boolean): Move[] {
+  const raw = (chess as unknown as Raw)._moves({ legal });
   const out: Move[] = new Array(raw.length);
   for (let i = 0; i < raw.length; i++) {
     const m = raw[i]!;
@@ -95,4 +110,23 @@ export function unmakeNullMove(chess: Chess, saved: bigint): void {
   const raw = chess as unknown as Raw;
   raw._undoMove();
   raw._hash = saved;
+}
+
+/** chess.js's 0x88 board (128 slots, a8 = 0, h1 = 119); read only. */
+export function rawBoard(
+  chess: Chess,
+): readonly ({ type: PieceSymbol; color: "w" | "b" } | undefined)[] {
+  return (chess as unknown as Raw)._board;
+}
+
+/** Make `m`; if it leaves the mover's king attacked, undo and return false. */
+export function tryMakeMove(chess: Chess, m: Move): boolean {
+  const raw = chess as unknown as Raw;
+  const us = raw._turn;
+  raw._makeMove(m.internal);
+  if (raw._isKingAttacked(us)) {
+    raw._undoMove();
+    return false;
+  }
+  return true;
 }

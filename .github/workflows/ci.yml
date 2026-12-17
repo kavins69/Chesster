@@ -38,9 +38,13 @@ jobs:
           node-version: "22"
           cache: npm
 
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Engine tests (move generator perft, minimax vs alpha-beta, repetition)
+        run: npm run test:engine
+
       - name: Build static web app
         env:
           NEXT_PUBLIC_BASE_PATH: /Chesster
-        run: |
-          npm ci
-          npm run build
+        run: npm run build

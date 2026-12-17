@@ -1,4 +1,5 @@
-import type { Move, Square } from "chess.js";
+import type { Square } from "chess.js";
+import type { Move } from "@/lib/fastMoves";
 
 const MAX_PLY = 64;
 const PIECE_VALUES: Record<string, number> = {

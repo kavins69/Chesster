@@ -3,7 +3,9 @@ import {
   boardKey,
   generateMoves,
   makeMove,
+  makeNullMove,
   unmakeMove,
+  unmakeNullMove,
   type Move,
 } from "@/lib/fastMoves";
 import bookData from "../data/book/starter.json";
@@ -31,8 +33,8 @@ export type SuggestResult = {
   terminal: string | null;
 };
 
-export const MAX_DEPTH = 4;
-export const MAX_TIME_MS = 2500;
+export const MAX_DEPTH = 8;
+export const MAX_TIME_MS = 4000;
 export const DEFAULT_TIME_MS = 900;
 
 const PIECE_VALUES: Record<string, number> = {
@@ -131,6 +133,32 @@ const MINIMAX_QDEPTH = 3;
 const MM_Q_BASE = 100;
 const MM_TABLE_MAX = 1_500_000;
 const BOOK = bookData as Record<string, string[]>;
+
+/** Alpha-beta selectivity. Each can be switched off to A/B test it in self-play. */
+export type SearchFeatures = {
+  /** Null-move pruning: if passing the move still fails high, cut. */
+  nmp: boolean;
+  /** Late move reductions: search late quiet moves shallower first. */
+  lmr: boolean;
+  /** Reverse futility pruning: static eval far above beta at shallow depth. */
+  rfp: boolean;
+};
+
+export const DEFAULT_FEATURES: SearchFeatures = { nmp: true, lmr: true, rfp: true };
+
+const RFP_MARGIN = 120;
+const LMR_FULL_MOVES = 3;
+
+function hasNonPawnMaterial(chess: Chess, color: "w" | "b"): boolean {
+  for (const row of chess.board()) {
+    for (const sq of row) {
+      if (sq && sq.color === color && sq.type !== "p" && sq.type !== "k") {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 const positionKey = boardKey;
 const repHash = boardKey;
@@ -378,6 +406,13 @@ class Searcher {
   private readonly reps = new RepetitionTable();
   /** Minimax transposition cache: (position, depth) -> exact value. */
   private readonly mmTable = new Map<bigint, number>();
+  private readonly features: SearchFeatures;
+  /** >0 while inside a null-move subtree, where repetition counts are meaningless. */
+  private nullDepth = 0;
+
+  constructor(features: Partial<SearchFeatures> = {}) {
+    this.features = { ...DEFAULT_FEATURES, ...features };
+  }
 
   private timedOut(): boolean {
     return Date.now() >= this.deadline;
@@ -396,7 +431,7 @@ class Searcher {
    */
   private isCheapDraw(chess: Chess): boolean {
     if (chess.isDrawByFiftyMoves()) return true;
-    if (this.reps.atLeast(repHash(chess), 2)) return true;
+    if (this.nullDepth === 0 && this.reps.atLeast(repHash(chess), 2)) return true;
     return chess.isInsufficientMaterial();
   }
 
@@ -439,6 +474,7 @@ class Searcher {
     alpha: number,
     beta: number,
     ply: number,
+    nullOk = true,
   ): number {
     this.nodes++;
     this.checkTime();
@@ -457,8 +493,51 @@ class Searcher {
     const rawMoves = generateMoves(chess);
     if (rawMoves.length === 0) return chess.isCheck() ? -MATE + ply : 0;
     if (depth <= 0) return this.quiesce(chess, alpha, beta, 3, rawMoves);
-    const ttMove = entry?.bestMove ? findUci(rawMoves, entry.bestMove) : null;
     const turn = chess.turn();
+    const inCheck = chess.isCheck();
+    const f = this.features;
+
+    if (
+      !inCheck &&
+      ply > 0 &&
+      Math.abs(beta) < MATE_BOUND &&
+      Math.abs(alpha) < MATE_BOUND
+    ) {
+      if (f.rfp && depth <= 3) {
+        const ev = evaluate(chess);
+        if (ev - RFP_MARGIN * depth >= beta) return ev - RFP_MARGIN * depth;
+      }
+      if (
+        f.nmp &&
+        nullOk &&
+        depth >= 3 &&
+        evaluate(chess) >= beta &&
+        hasNonPawnMaterial(chess, turn)
+      ) {
+        const R = 2 + Math.floor(depth / 4);
+        const saved = makeNullMove(chess);
+        this.nullDepth++;
+        let nullScore: number;
+        try {
+          nullScore = -this.alphabeta(
+            chess,
+            depth - 1 - R,
+            -beta,
+            -beta + 1,
+            ply + 1,
+            false,
+          );
+        } finally {
+          this.nullDepth--;
+          unmakeNullMove(chess, saved);
+        }
+        if (nullScore >= beta) {
+          return nullScore >= MATE_BOUND ? beta : nullScore;
+        }
+      }
+    }
+
+    const ttMove = entry?.bestMove ? findUci(rawMoves, entry.bestMove) : null;
     const moves = this.orderer.ordered(rawMoves, ply, turn, ttMove);
 
     let best = -INF;
@@ -474,8 +553,34 @@ class Searcher {
         // PVS: full window on the first (likely best) move.
         score = -this.alphabeta(chess, depth - 1, -beta, -alpha, ply + 1);
       } else {
+        // Late quiet non-checking moves are searched shallower first (LMR).
+        let reduction = 0;
+        if (
+          f.lmr &&
+          depth >= 3 &&
+          moveIndex >= LMR_FULL_MOVES &&
+          !inCheck &&
+          !m.captured &&
+          !m.promotion &&
+          !this.orderer.isKiller(ply, m) &&
+          !chess.isCheck()
+        ) {
+          reduction = Math.min(
+            1 + (moveIndex >= 6 && depth >= 5 ? 1 : 0),
+            depth - 2,
+          );
+        }
         // Null window; re-search full window only if it looks like a new PV.
-        score = -this.alphabeta(chess, depth - 1, -alpha - 1, -alpha, ply + 1);
+        score = -this.alphabeta(
+          chess,
+          depth - 1 - reduction,
+          -alpha - 1,
+          -alpha,
+          ply + 1,
+        );
+        if (reduction > 0 && score > alpha) {
+          score = -this.alphabeta(chess, depth - 1, -alpha - 1, -alpha, ply + 1);
+        }
         if (score > alpha && score < beta) {
           score = -this.alphabeta(chess, depth - 1, -beta, -alpha, ply + 1);
         } else if (score <= alpha) {
@@ -656,6 +761,7 @@ class Searcher {
     this.orderer.clear();
     this.reps.seedFrom(chess);
     this.mmTable.clear();
+    this.nullDepth = 0;
 
     let bestMove: Move | null = null;
     let bestScore = 0;
@@ -809,6 +915,8 @@ export function suggestMove(
     depth?: number | null;
     useBook?: boolean;
     algorithm?: SearchAlgorithm;
+    /** Override alpha-beta selectivity (self-play A/B testing). */
+    features?: Partial<SearchFeatures>;
     /** UCI moves from `fen` that built the current position (enables repetition). */
     historyUci?: string[];
   } = {},
@@ -871,7 +979,7 @@ export function suggestMove(
     }
   }
 
-  const searcher = new Searcher();
+  const searcher = new Searcher(opts.features);
   const result = searcher.search(chess, depth ?? MAX_DEPTH, timeMs, algorithm);
   return {
     move: result.move,

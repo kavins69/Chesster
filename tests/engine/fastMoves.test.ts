@@ -5,7 +5,9 @@ import {
   boardKey,
   generateMoves,
   makeMove,
+  makeNullMove,
   unmakeMove,
+  unmakeNullMove,
 } from "../../lib/fastMoves";
 
 const FENS = [
@@ -57,4 +59,28 @@ test("incremental hash after a fast move equals the public-API hash", () => {
   const ref = new Chess();
   ref.move({ from: m.from, to: m.to });
   assert.equal(boardKey(c), boardKey(ref));
+});
+
+test("null move flips side in the hash and restores everything on undo", () => {
+  const fens = [
+    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+    // en passant square set: the null move must drop its hash contribution
+    "rnbqkbnr/ppp1pppp/8/8/3pP3/5N2/PPPP1PPP/RNBQKB1R b KQkq e3 0 3",
+    "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+  ];
+  for (const fen of fens) {
+    const c = new Chess(fen);
+    const fen0 = c.fen();
+    const key0 = boardKey(c);
+    const saved = makeNullMove(c);
+    const parts = fen0.split(" ");
+    const flipped = new Chess(
+      `${parts[0]} ${parts[1] === "w" ? "b" : "w"} ${parts[2]} - 0 1`,
+    );
+    assert.equal(boardKey(c), boardKey(flipped), `null hash ${fen}`);
+    assert.notEqual(boardKey(c), key0);
+    unmakeNullMove(c, saved);
+    assert.equal(c.fen(), fen0);
+    assert.equal(boardKey(c), key0);
+  }
 });

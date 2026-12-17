@@ -51,6 +51,13 @@ export class MoveOrderer {
     }
   }
 
+  isKiller(ply: number, move: Move): boolean {
+    const slot = this.killers[ply];
+    if (!slot) return false;
+    const key = moveKey(move);
+    return slot[0] === key || slot[1] === key;
+  }
+
   updateHistory(turn: "w" | "b", move: Move, depth: number) {
     const color = turn === "w" ? 1 : 0;
     const from = sqIndex(move.from);

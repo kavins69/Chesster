@@ -67,3 +67,24 @@ test("repeated position is scored as a draw using game history", () => {
   assert.equal(r.terminal, "threefold");
   assert.equal(r.move, null);
 });
+
+test("pruning features keep mates and tactics intact", () => {
+  const off = { nmp: false, lmr: false, rfp: false };
+  const cases: [string, number][] = [
+    ["6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1", 3],
+    ["k7/1R6/1K6/8/8/8/8/8 w - - 0 1", 4],
+    ["7k/5Q2/6K1/8/8/8/8/8 w - - 0 1", 3],
+  ];
+  for (const [fen, depth] of cases) {
+    const on = suggestMove(fen, { depth, timeMs: 2500, useBook: false });
+    const base = suggestMove(fen, { depth, timeMs: 2500, useBook: false, features: off });
+    assert.equal(on.mate, base.mate, fen);
+  }
+  // White wins a clean knight: the engine must not miss it with pruning on.
+  const win = suggestMove("4k3/8/8/3n4/8/8/3R4/4K3 w - - 0 1", {
+    depth: 4,
+    timeMs: 2500,
+    useBook: false,
+  });
+  assert.equal(win.move, "d2d5");
+});

@@ -1,4 +1,11 @@
-import { Chess, type Move, type Square } from "chess.js";
+import { Chess, type Move as ChessMove, type Square } from "chess.js";
+import {
+  boardKey,
+  generateMoves,
+  makeMove,
+  unmakeMove,
+  type Move,
+} from "@/lib/fastMoves";
 import bookData from "../data/book/starter.json";
 import { MoveOrderer } from "@/lib/moveOrder";
 import { TranspositionTable, TTFlag } from "@/lib/tt";
@@ -120,17 +127,13 @@ const NEAR_BEST_CP = 5;
 /** Aspiration window around the previous iteration's score (centipawns). */
 const ASPIRATION_WINDOW = 40;
 /** Minimax has no cutoffs, so its capture extension is kept shallow to stay inside the time budget. */
-const MINIMAX_QDEPTH = 2;
+const MINIMAX_QDEPTH = 3;
+const MM_Q_BASE = 100;
+const MM_TABLE_MAX = 1_500_000;
 const BOOK = bookData as Record<string, string[]>;
 
-function positionKey(chess: Chess): bigint {
-  return BigInt(`0x${chess.hash()}`);
-}
-
-/** chess.js hash string — ignores halfmove/fullmove, correct for repetition. */
-function repHash(chess: Chess): string {
-  return chess.hash();
-}
+const positionKey = boardKey;
+const repHash = boardKey;
 
 /**
  * Occurrence counts for repetition detection during search.
@@ -138,7 +141,7 @@ function repHash(chess: Chess): string {
  * A count of 2+ is scored as a draw (same idea as python-chess is_repetition(2)).
  */
 class RepetitionTable {
-  private counts = new Map<string, number>();
+  private counts = new Map<bigint, number>();
 
   clear() {
     this.counts.clear();
@@ -164,23 +167,23 @@ class RepetitionTable {
     }
   }
 
-  push(hash: string) {
+  push(hash: bigint) {
     this.counts.set(hash, (this.counts.get(hash) ?? 0) + 1);
   }
 
-  pop(hash: string) {
+  pop(hash: bigint) {
     const next = (this.counts.get(hash) ?? 1) - 1;
     if (next <= 0) this.counts.delete(hash);
     else this.counts.set(hash, next);
   }
 
-  atLeast(hash: string, n: number): boolean {
+  atLeast(hash: bigint, n: number): boolean {
     return (this.counts.get(hash) ?? 0) >= n;
   }
 }
 
 /** Apply a UCI move; returns null if illegal. */
-export function applyUciToChess(chess: Chess, uci: string): Move | null {
+export function applyUciToChess(chess: Chess, uci: string): ChessMove | null {
   return chess.move({
     from: uci.slice(0, 2) as Square,
     to: uci.slice(2, 4) as Square,
@@ -357,10 +360,13 @@ function moveScore(m: Move): number {
   return s;
 }
 
-function orderedMoves(chess: Chess, capturesOnly = false): Move[] {
-  const moves = capturesOnly
-    ? chess.moves({ verbose: true }).filter((m) => Boolean(m.captured))
-    : chess.moves({ verbose: true });
+function orderedMoves(
+  chess: Chess,
+  capturesOnly = false,
+  generated?: Move[],
+): Move[] {
+  const all = generated ?? generateMoves(chess);
+  const moves = capturesOnly ? all.filter((m) => Boolean(m.captured)) : [...all];
   return moves.sort((a, b) => moveScore(b) - moveScore(a));
 }
 
@@ -370,6 +376,8 @@ class Searcher {
   private readonly tt = new TranspositionTable(4);
   private readonly orderer = new MoveOrderer();
   private readonly reps = new RepetitionTable();
+  /** Minimax transposition cache: (position, depth) -> exact value. */
+  private readonly mmTable = new Map<bigint, number>();
 
   private timedOut(): boolean {
     return Date.now() >= this.deadline;
@@ -381,32 +389,41 @@ class Searcher {
     }
   }
 
-  /** Draw by 2-fold (search), threefold/50-move/stalemate/material (chess.js). */
-  private isSearchDraw(chess: Chess): boolean {
-    if (chess.isStalemate() || chess.isInsufficientMaterial()) return true;
+  /**
+   * Draws that need no move generation: 2-fold (search; includes threefold),
+   * fifty-move and insufficient material. Stalemate is detected where the
+   * node's move list is built.
+   */
+  private isCheapDraw(chess: Chess): boolean {
     if (chess.isDrawByFiftyMoves()) return true;
-    if (chess.isThreefoldRepetition()) return true;
-    return this.reps.atLeast(repHash(chess), 2);
+    if (this.reps.atLeast(repHash(chess), 2)) return true;
+    return chess.isInsufficientMaterial();
   }
 
   private pushMove(chess: Chess, m: Move) {
-    chess.move(m);
+    makeMove(chess, m);
     this.reps.push(repHash(chess));
   }
 
   private popMove(chess: Chess) {
     this.reps.pop(repHash(chess));
-    chess.undo();
+    unmakeMove(chess);
   }
 
-  quiesce(chess: Chess, alpha: number, beta: number, qDepth: number): number {
+  quiesce(
+    chess: Chess,
+    alpha: number,
+    beta: number,
+    qDepth: number,
+    moves?: Move[],
+  ): number {
     this.nodes++;
     this.checkTime();
     const stand = evaluate(chess);
     if (qDepth <= 0) return stand;
     if (stand >= beta) return beta;
     if (stand > alpha) alpha = stand;
-    for (const m of orderedMoves(chess, true)) {
+    for (const m of orderedMoves(chess, true, moves)) {
       this.pushMove(chess, m);
       const score = -this.quiesce(chess, -beta, -alpha, qDepth - 1);
       this.popMove(chess);
@@ -425,8 +442,7 @@ class Searcher {
   ): number {
     this.nodes++;
     this.checkTime();
-    if (chess.isCheckmate()) return -MATE + ply;
-    if (this.isSearchDraw(chess)) return 0;
+    if (this.isCheapDraw(chess)) return 0;
 
     const origDepth = depth;
     const key = positionKey(chess);
@@ -438,10 +454,9 @@ class Searcher {
       if (entry.flag === TTFlag.Upper && score <= alpha) return score;
     }
 
-    if (depth <= 0) return this.quiesce(chess, alpha, beta, 3);
-
-    const rawMoves = chess.moves({ verbose: true });
+    const rawMoves = generateMoves(chess);
     if (rawMoves.length === 0) return chess.isCheck() ? -MATE + ply : 0;
+    if (depth <= 0) return this.quiesce(chess, alpha, beta, 3, rawMoves);
     const ttMove = entry?.bestMove ? findUci(rawMoves, entry.bestMove) : null;
     const turn = chess.turn();
     const moves = this.orderer.ordered(rawMoves, ply, turn, ttMove);
@@ -500,31 +515,53 @@ class Searcher {
   }
 
   /** Capture-only extension scored by full minimax: stand pat or best capture, no cutoffs. */
-  quiesceMinimax(chess: Chess, qDepth: number): number {
+  quiesceMinimax(chess: Chess, qDepth: number, moves?: Move[]): number {
     this.nodes++;
     this.checkTime();
     let best = evaluate(chess);
     if (qDepth <= 0) return best;
-    for (const m of orderedMoves(chess, true)) {
+    const caps = orderedMoves(chess, true, moves);
+    if (!caps.length) return best;
+    const key = this.mmKey(chess, MM_Q_BASE + qDepth);
+    const hit = this.mmTable.get(key);
+    if (hit !== undefined) return hit;
+    for (const m of caps) {
       this.pushMove(chess, m);
       const score = -this.quiesceMinimax(chess, qDepth - 1);
       this.popMove(chess);
       if (score > best) best = score;
     }
+    this.mmStore(key, best);
     return best;
+  }
+
+  private mmKey(chess: Chess, tag: number): bigint {
+    return (positionKey(chess) << BigInt(8)) | BigInt(tag);
+  }
+
+  private mmStore(key: bigint, score: number) {
+    if (this.mmTable.size >= MM_TABLE_MAX) this.mmTable.clear();
+    this.mmTable.set(key, score);
   }
 
   /** Plain negamax minimax: every child is searched, nothing is pruned. */
   minimax(chess: Chess, depth: number, ply: number): number {
     this.nodes++;
     this.checkTime();
-    if (chess.isCheckmate()) return -MATE + ply;
-    if (this.isSearchDraw(chess)) return 0;
-    if (depth <= 0) return this.quiesceMinimax(chess, MINIMAX_QDEPTH);
+    if (this.isCheapDraw(chess)) return 0;
 
-    const moves = orderedMoves(chess);
-    if (moves.length === 0) return chess.isCheck() ? -MATE + ply : 0;
+    // Exact-depth cache: same value as re-searching, so results never change.
+    const key = depth > 0 ? this.mmKey(chess, depth) : BigInt(0);
+    if (depth > 0) {
+      const hit = this.mmTable.get(key);
+      if (hit !== undefined) return adjustMateOut(hit, ply);
+    }
 
+    const raw = generateMoves(chess);
+    if (raw.length === 0) return chess.isCheck() ? -MATE + ply : 0;
+    if (depth <= 0) return this.quiesceMinimax(chess, MINIMAX_QDEPTH, raw);
+
+    const moves = orderedMoves(chess, false, raw);
     let best = -INF;
     for (const m of moves) {
       this.pushMove(chess, m);
@@ -532,6 +569,7 @@ class Searcher {
       this.popMove(chess);
       if (score > best) best = score;
     }
+    this.mmStore(key, adjustMateIn(best, ply));
     return best;
   }
 
@@ -617,6 +655,7 @@ class Searcher {
     this.tt.newSearch();
     this.orderer.clear();
     this.reps.seedFrom(chess);
+    this.mmTable.clear();
 
     let bestMove: Move | null = null;
     let bestScore = 0;
@@ -653,7 +692,7 @@ class Searcher {
       for (let d = 2; d <= maxDepth; d++) {
         if (this.timedOut()) break;
         const moves = this.orderer.ordered(
-          chess.moves({ verbose: true }),
+          generateMoves(chess),
           0,
           chess.turn(),
           bestMove,
@@ -684,10 +723,19 @@ class Searcher {
           result = this.rootWindow(chess, d, moves, -INF, INF, algorithm);
         }
 
-        if (result.best && !result.aborted) {
+        // Minimax runs a full window, so scores finished before the timeout are
+        // exact. If last iteration's best move is among them, the partial result
+        // can only improve on it.
+        const partialOk =
+          algorithm === "minimax" &&
+          result.aborted &&
+          bestMove != null &&
+          result.scored.some((s) => moveUci(s.move) === moveUci(bestMove!));
+
+        if (result.best && (!result.aborted || partialOk)) {
           bestMove = result.best;
           bestScore = result.score;
-          reached = d;
+          if (!result.aborted) reached = d;
           if (Math.abs(result.score) < MATE - 100) {
             nearBest = result.scored
               .filter((s) => s.score >= result.score - NEAR_BEST_CP)

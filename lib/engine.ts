@@ -2,8 +2,11 @@ import { Chess, type Move as ChessMove, type Square } from "chess.js";
 import {
   boardKey,
   generateMoves,
+  generatePseudoMoves,
   makeMove,
   makeNullMove,
+  rawBoard,
+  tryMakeMove,
   unmakeMove,
   unmakeNullMove,
   type Move,
@@ -150,12 +153,14 @@ const RFP_MARGIN = 120;
 const LMR_FULL_MOVES = 3;
 
 function hasNonPawnMaterial(chess: Chess, color: "w" | "b"): boolean {
-  for (const row of chess.board()) {
-    for (const sq of row) {
-      if (sq && sq.color === color && sq.type !== "p" && sq.type !== "k") {
-        return true;
-      }
+  const board = rawBoard(chess);
+  for (let sq = 0; sq < 128; sq++) {
+    if (sq & 0x88) {
+      sq += 7;
+      continue;
     }
+    const p = board[sq];
+    if (p && p.color === color && p.type !== "p" && p.type !== "k") return true;
   }
   return false;
 }
@@ -339,8 +344,100 @@ function kingSafety(
   return score;
 }
 
-/** Fast static eval — no move generation (mobility is too slow in JS). */
-function evaluate(chess: Chess): number {
+const TYPE_IDX: Record<string, number> = { p: 0, n: 1, b: 2, r: 3, q: 4, k: 5 };
+const PST_BY_IDX: number[][] = [
+  PST_PAWN,
+  PST_KNIGHT,
+  PST_BISHOP,
+  PST_ROOK,
+  PST_QUEEN,
+  [],
+];
+const VALUE_BY_IDX = [
+  PIECE_VALUES.p!,
+  PIECE_VALUES.n!,
+  PIECE_VALUES.b!,
+  PIECE_VALUES.r!,
+  PIECE_VALUES.q!,
+  0,
+];
+/** Per colour (0 = white, 1 = black) and file: bitmask of ranks holding that colour's pawns. */
+const pawnRanks = new Uint8Array(16);
+
+/**
+ * Static eval in one pass over chess.js's 0x88 board: no allocation, no square
+ * strings. Must equal `evaluateReference` exactly (tests enforce it).
+ */
+export function evaluate(chess: Chess): number {
+  const board = rawBoard(chess);
+  pawnRanks.fill(0);
+  let score = 0;
+  let nonPawn = 0;
+  let wKingSq = -1;
+  let bKingSq = -1;
+
+  for (let sq = 0; sq < 128; sq++) {
+    if (sq & 0x88) {
+      sq += 7;
+      continue;
+    }
+    const piece = board[sq];
+    if (!piece) continue;
+    const t = TYPE_IDX[piece.type]!;
+    const rank = 7 - (sq >> 4);
+    const file = sq & 7;
+    const white = piece.color === "w";
+    if (t === 5) {
+      if (white) wKingSq = sq;
+      else bKingSq = sq;
+      continue;
+    }
+    const idx = white ? rank * 8 + file : (rank * 8 + file) ^ 56;
+    const val = VALUE_BY_IDX[t]! + PST_BY_IDX[t]![idx]!;
+    score += white ? val : -val;
+    if (t === 0) {
+      pawnRanks[(white ? 0 : 8) + file]! |= 1 << rank;
+    } else {
+      nonPawn += VALUE_BY_IDX[t]!;
+    }
+  }
+
+  const phase = PHASE_MAX > 0 ? Math.min(1, nonPawn / PHASE_MAX) : 0;
+
+  if (wKingSq >= 0) {
+    const rank = 7 - (wKingSq >> 4);
+    const file = wKingSq & 7;
+    score += kingPst(rank * 8 + file, phase);
+    score += Math.round(fastKingSafety(file, rank, 0) * phase);
+  }
+  if (bKingSq >= 0) {
+    const rank = 7 - (bKingSq >> 4);
+    const file = bKingSq & 7;
+    score -= kingPst((rank * 8 + file) ^ 56, phase);
+    score -= Math.round(fastKingSafety(file, rank, 1) * phase);
+  }
+
+  return chess.turn() === "w" ? score : -score;
+}
+
+function fastKingSafety(kingFile: number, kingRank: number, side: 0 | 1): number {
+  const shieldRank = kingRank + (side === 0 ? 1 : -1);
+  let score = 0;
+  for (let df = -1; df <= 1; df++) {
+    const f = kingFile + df;
+    if (f < 0 || f > 7) continue;
+    const mask = pawnRanks[side * 8 + f]!;
+    if (shieldRank >= 0 && shieldRank <= 7 && (mask >> shieldRank) & 1) {
+      score += KING_SHIELD_BONUS;
+    } else if (mask === 0) {
+      score -= KING_OPEN_FILE_PENALTY;
+    }
+  }
+  return score;
+}
+
+/** Straightforward reference implementation, kept to verify `evaluate`. */
+export function evaluateReference(chess: Chess): number {
   const turn = chess.turn();
   const phase = gamePhase(chess);
   let score = 0;
@@ -440,6 +537,24 @@ class Searcher {
     this.reps.push(repHash(chess));
   }
 
+  /** Make a pseudo-legal move; returns false (nothing made) if it is illegal. */
+  private tryPush(chess: Chess, m: Move): boolean {
+    if (!tryMakeMove(chess, m)) return false;
+    this.reps.push(repHash(chess));
+    return true;
+  }
+
+  /** True if at least one pseudo-legal move is legal (cheap: usually the first). */
+  private hasLegalMove(chess: Chess, moves: Move[]): boolean {
+    for (const m of moves) {
+      if (tryMakeMove(chess, m)) {
+        unmakeMove(chess);
+        return true;
+      }
+    }
+    return false;
+  }
+
   private popMove(chess: Chess) {
     this.reps.pop(repHash(chess));
     unmakeMove(chess);
@@ -458,8 +573,8 @@ class Searcher {
     if (qDepth <= 0) return stand;
     if (stand >= beta) return beta;
     if (stand > alpha) alpha = stand;
-    for (const m of orderedMoves(chess, true, moves)) {
-      this.pushMove(chess, m);
+    for (const m of orderedMoves(chess, true, moves ?? generatePseudoMoves(chess))) {
+      if (!this.tryPush(chess, m)) continue;
       const score = -this.quiesce(chess, -beta, -alpha, qDepth - 1);
       this.popMove(chess);
       if (score >= beta) return beta;
@@ -490,8 +605,8 @@ class Searcher {
       if (entry.flag === TTFlag.Upper && score <= alpha) return score;
     }
 
-    const rawMoves = generateMoves(chess);
-    if (rawMoves.length === 0) return chess.isCheck() ? -MATE + ply : 0;
+    const rawMoves = generatePseudoMoves(chess);
+    if (!this.hasLegalMove(chess, rawMoves)) return chess.isCheck() ? -MATE + ply : 0;
     if (depth <= 0) return this.quiesce(chess, alpha, beta, 3, rawMoves);
     const turn = chess.turn();
     const inCheck = chess.isCheck();
@@ -545,7 +660,7 @@ class Searcher {
     let flag: TTFlag = TTFlag.Upper;
     let moveIndex = 0;
     for (const m of moves) {
-      this.pushMove(chess, m);
+      if (!this.tryPush(chess, m)) continue;
       let score: number;
       /** Only full-window / fail-high scores may update bestMove (not fail-low bounds). */
       let usable = true;
@@ -625,13 +740,13 @@ class Searcher {
     this.checkTime();
     let best = evaluate(chess);
     if (qDepth <= 0) return best;
-    const caps = orderedMoves(chess, true, moves);
+    const caps = orderedMoves(chess, true, moves ?? generatePseudoMoves(chess));
     if (!caps.length) return best;
     const key = this.mmKey(chess, MM_Q_BASE + qDepth);
     const hit = this.mmTable.get(key);
     if (hit !== undefined) return hit;
     for (const m of caps) {
-      this.pushMove(chess, m);
+      if (!this.tryPush(chess, m)) continue;
       const score = -this.quiesceMinimax(chess, qDepth - 1);
       this.popMove(chess);
       if (score > best) best = score;
@@ -662,14 +777,14 @@ class Searcher {
       if (hit !== undefined) return adjustMateOut(hit, ply);
     }
 
-    const raw = generateMoves(chess);
-    if (raw.length === 0) return chess.isCheck() ? -MATE + ply : 0;
+    const raw = generatePseudoMoves(chess);
+    if (!this.hasLegalMove(chess, raw)) return chess.isCheck() ? -MATE + ply : 0;
     if (depth <= 0) return this.quiesceMinimax(chess, MINIMAX_QDEPTH, raw);
 
     const moves = orderedMoves(chess, false, raw);
     let best = -INF;
     for (const m of moves) {
-      this.pushMove(chess, m);
+      if (!this.tryPush(chess, m)) continue;
       const score = -this.minimax(chess, depth - 1, ply + 1);
       this.popMove(chess);
       if (score > best) best = score;

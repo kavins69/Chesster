@@ -21,7 +21,7 @@ function moveKey(m: Move): string {
   return `${m.from}${m.to}${m.promotion ?? ""}`;
 }
 
-/** TT move → promotions → captures (MVV-LVA) → killers → history. */
+/** TT move → promotions → good captures → killers → counters → history → bad captures. */
 export class MoveOrderer {
   private killers: [string | null, string | null][] = Array.from(
     { length: MAX_PLY },
@@ -32,8 +32,13 @@ export class MoveOrderer {
     Array.from({ length: 64 }, () => Array(64).fill(0)),
     Array.from({ length: 64 }, () => Array(64).fill(0)),
   ];
+  /** counter[color][prevFrom][prevTo] = move key that refuted it */
+  private counters: (string | null)[][][] = [
+    Array.from({ length: 64 }, () => Array(64).fill(null)),
+    Array.from({ length: 64 }, () => Array(64).fill(null)),
+  ];
 
-  /** Clear killers each search; keep history so successive moves in a game warm up. */
+  /** Clear killers each search; keep history/counters so successive moves warm up. */
   clear() {
     this.killers = Array.from({ length: MAX_PLY }, () => [null, null]);
   }
@@ -42,6 +47,10 @@ export class MoveOrderer {
     this.history = [
       Array.from({ length: 64 }, () => Array(64).fill(0)),
       Array.from({ length: 64 }, () => Array(64).fill(0)),
+    ];
+    this.counters = [
+      Array.from({ length: 64 }, () => Array(64).fill(null)),
+      Array.from({ length: 64 }, () => Array(64).fill(null)),
     ];
   }
 
@@ -71,25 +80,51 @@ export class MoveOrderer {
     row[to] = Math.min((row[to] ?? 0) + bonus, 100_000);
   }
 
+  updateCounter(turn: "w" | "b", prev: Move | null, move: Move) {
+    if (!prev) return;
+    const color = turn === "w" ? 1 : 0;
+    this.counters[color]![sqIndex(prev.from)]![sqIndex(prev.to)] = moveKey(move);
+  }
+
+  isCounter(turn: "w" | "b", prev: Move | null, move: Move): boolean {
+    if (!prev) return false;
+    const color = turn === "w" ? 1 : 0;
+    return (
+      this.counters[color]![sqIndex(prev.from)]![sqIndex(prev.to)] === moveKey(move)
+    );
+  }
+
   private mvvLva(m: Move): number {
     if (!m.captured) return 0;
     return 10 * (PIECE_VALUES[m.captured] ?? 0) - (PIECE_VALUES[m.piece] ?? 0);
   }
 
-  scoreMove(m: Move, ply: number, ttMove: Move | null, turn: "w" | "b"): number {
+  scoreMove(
+    m: Move,
+    ply: number,
+    ttMove: Move | null,
+    turn: "w" | "b",
+    prev: Move | null = null,
+    seeScore: number | null = null,
+  ): number {
     if (ttMove && moveKey(m) === moveKey(ttMove)) return 1_000_000;
     if (m.promotion) {
       let base = 700_000 + (PIECE_VALUES[m.promotion] ?? 0);
       if (m.captured) base += this.mvvLva(m);
       return base;
     }
-    if (m.captured) return 500_000 + this.mvvLva(m);
+    if (m.captured) {
+      // Winning / equal SEE first; losing SEE after quiets.
+      if (seeScore !== null && seeScore < 0) return -10_000 + this.mvvLva(m);
+      return 500_000 + this.mvvLva(m) + Math.min(seeScore ?? 0, 900);
+    }
     if (ply < MAX_PLY) {
       const key = moveKey(m);
       const slot = this.killers[ply]!;
       if (slot[0] === key) return 400_000;
       if (slot[1] === key) return 399_000;
     }
+    if (this.isCounter(turn, prev, m)) return 350_000;
     const color = turn === "w" ? 1 : 0;
     return this.history[color]![sqIndex(m.from)]![sqIndex(m.to)] ?? 0;
   }
@@ -99,13 +134,18 @@ export class MoveOrderer {
     ply: number,
     turn: "w" | "b",
     ttMove: Move | null = null,
+    prev: Move | null = null,
+    seeOf?: (m: Move) => number,
   ): Move[] {
     return moves
       .slice()
-      .sort(
-        (a, b) =>
-          this.scoreMove(b, ply, ttMove, turn) -
-          this.scoreMove(a, ply, ttMove, turn),
-      );
+      .sort((a, b) => {
+        const sa = a.captured && seeOf ? seeOf(a) : null;
+        const sb = b.captured && seeOf ? seeOf(b) : null;
+        return (
+          this.scoreMove(b, ply, ttMove, turn, prev, sb) -
+          this.scoreMove(a, ply, ttMove, turn, prev, sa)
+        );
+      });
   }
 }

@@ -10,11 +10,12 @@ type Board = readonly ({ type: PieceSymbol; color: "w" | "b" } | undefined)[];
 
 export const BISHOP_PAIR = 30;
 
-const DOUBLED_PAWN = 12;
-const ISOLATED_PAWN = 10;
-const PROTECTED_PAWN = 6;
+const DOUBLED_PAWN = 14;
+const ISOLATED_PAWN = 12;
+const PROTECTED_PAWN = 8;
+const CONNECTED_PASSED = 15;
 /** Passed pawn bonus by relative rank (0 = own back rank). Doubled in the endgame. */
-const PASSED_BY_RANK = [0, 5, 10, 20, 35, 60, 100, 0];
+const PASSED_BY_RANK = [0, 6, 12, 24, 40, 70, 110, 0];
 
 const ROOK_OPEN_FILE = 20;
 const ROOK_SEMI_OPEN_FILE = 10;
@@ -64,7 +65,12 @@ export function pawnStructure(
       const ahead =
         side === 0 ? enemyNear >> (r + 1) : enemyNear & ((1 << r) - 1);
       if (!ahead) {
-        score += Math.round(PASSED_BY_RANK[relRank]! * (2 - phase));
+        let bonus = PASSED_BY_RANK[relRank]! * (2 - phase);
+        // Connected passer: friendly pawn on an adjacent file at same/near rank.
+        if ((neighbours >> r) & 1 || (neighbours >> behind) & 1) {
+          bonus += CONNECTED_PASSED * (2 - phase);
+        }
+        score += Math.round(bonus);
       }
     }
   }
@@ -126,17 +132,18 @@ export function mobility(
         const p = board[to];
         if (!p || (p.color === "w") !== white) n++;
       }
-      return (n - 4) * 4;
+      return (n - 4) * 2;
     }
     case "b":
-      return (steps(board, sq, BISHOP_STEPS, white) - 6) * 3;
+      return (steps(board, sq, BISHOP_STEPS, white) - 6) * 2;
     case "r":
-      return (steps(board, sq, ROOK_STEPS, white) - 7) * 2;
+      return steps(board, sq, ROOK_STEPS, white) - 7;
     case "q":
-      return (
-        steps(board, sq, BISHOP_STEPS, white) +
-        steps(board, sq, ROOK_STEPS, white) -
-        14
+      return Math.round(
+        (steps(board, sq, BISHOP_STEPS, white) +
+          steps(board, sq, ROOK_STEPS, white) -
+          14) /
+          2,
       );
     default:
       return 0;

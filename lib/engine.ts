@@ -43,7 +43,7 @@ export type SuggestResult = {
   terminal: string | null;
 };
 
-export const MAX_DEPTH = 16;
+export const MAX_DEPTH = 20;
 export const MAX_TIME_MS = 4000;
 export const DEFAULT_TIME_MS = 900;
 
@@ -125,8 +125,8 @@ const PHASE_MAX =
   4 * PIECE_VALUES.b +
   4 * PIECE_VALUES.r +
   2 * PIECE_VALUES.q;
-const KING_SHIELD_BONUS = 10;
-const KING_OPEN_FILE_PENALTY = 14;
+const KING_SHIELD_BONUS = 14;
+const KING_OPEN_FILE_PENALTY = 18;
 
 const MATE = 30_000;
 const MATE_BOUND = 29_000;
@@ -135,7 +135,7 @@ const INF = 100_000;
  * Among non-mate root scores, treat moves within this many cp as equal for
  * variety. Zero = always play the scored best (strongest play).
  */
-const NEAR_BEST_CP = 5;
+const NEAR_BEST_CP = 0;
 /** Aspiration window around the previous iteration's score (centipawns). */
 const ASPIRATION_WINDOW = 40;
 /** Minimax has no cutoffs, so its capture extension is kept shallow to stay inside the time budget. */
@@ -184,11 +184,22 @@ export const DEFAULT_FEATURES: SearchFeatures = {
 /** Evaluation switches read by `evaluate`; set at the start of each search. */
 const evalFlags = { pawns: true, pieces: true, mobility: false };
 
+/** Zobrist → static eval cache (cleared when flags change or it grows too large). */
+const evalCache = new Map<bigint, number>();
+const EVAL_CACHE_MAX = 250_000;
+
 export function setEvalFlags(f: {
   pawns: boolean;
   pieces: boolean;
   mobility: boolean;
 }) {
+  if (
+    evalFlags.pawns !== f.pawns ||
+    evalFlags.pieces !== f.pieces ||
+    evalFlags.mobility !== f.mobility
+  ) {
+    evalCache.clear();
+  }
   evalFlags.pawns = f.pawns;
   evalFlags.pieces = f.pieces;
   evalFlags.mobility = f.mobility;
@@ -326,14 +337,11 @@ function pickRandom<T>(items: T[]): T {
 }
 
 /**
- * Book lists are ordered strongest-first (proven main lines first). Prefer the
- * main move heavily so openings stay theoretical; rare variety among the rest.
+ * Book lists are ordered strongest-first (proven main lines first). Always
+ * play the main move for maximum strength against external engines.
  */
 function pickBookMove(legal: string[]): string {
-  if (legal.length === 1) return legal[0]!;
-  // ~90% main line (first entry), otherwise uniform among remaining theory.
-  if (Math.random() < 0.9) return legal[0]!;
-  return pickRandom(legal.slice(1));
+  return legal[0]!;
 }
 
 function moveUci(m: Move): string {
@@ -423,6 +431,10 @@ const rooks = new Int16Array(32);
  * strings. Must equal `evaluateReference` exactly (tests enforce it).
  */
 export function evaluate(chess: Chess): number {
+  const cacheKey = positionKey(chess);
+  const cached = evalCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+
   const board = rawBoard(chess);
   pawnRanks.fill(0);
   let score = 0;
@@ -501,6 +513,8 @@ export function evaluate(chess: Chess): number {
 
   // Side-to-move bonus (tempo); applied after colour flip below.
   const stm = chess.turn() === "w" ? score + TEMPO : 0 - score + TEMPO;
+  if (evalCache.size >= EVAL_CACHE_MAX) evalCache.clear();
+  evalCache.set(cacheKey, stm);
   return stm;
 }
 
@@ -696,10 +710,13 @@ class Searcher {
         const gain = PIECE_VALUES[m.captured ?? ""] ?? 0;
         if (stand + gain + DELTA_MARGIN <= alpha && !m.promotion) continue;
       }
-      // De-prioritize losing captures via SEE, but still search them after.
-      if (!m.promotion && seeMove(board, m, white) < 0) {
-        // leave for later: skip only when far below alpha already
-        if (stand + DELTA_MARGIN <= alpha) continue;
+      // Skip clearly losing captures only when they cannot raise alpha.
+      if (
+        !m.promotion &&
+        seeMove(board, m, white) < 0 &&
+        stand + DELTA_MARGIN <= alpha
+      ) {
+        continue;
       }
       if (!this.tryPush(chess, m)) continue;
       const score = -this.quiesce(chess, -beta, -alpha, qDepth - 1);
@@ -717,6 +734,7 @@ class Searcher {
     beta: number,
     ply: number,
     nullOk = true,
+    prevMove: Move | null = null,
   ): number {
     this.nodes++;
     this.checkTime();
@@ -724,7 +742,7 @@ class Searcher {
 
     const origDepth = depth;
     const key = positionKey(chess);
-    const entry = this.tt.probe(key);
+    let entry = this.tt.probe(key);
     if (entry && entry.depth >= origDepth) {
       const score = adjustMateOut(entry.score, ply);
       if (entry.flag === TTFlag.Exact) return score;
@@ -739,7 +757,7 @@ class Searcher {
     // Extend when in check so we never stand-pat through a check at the leaf.
     let searchDepth = depth;
     if (inCheck) searchDepth = Math.max(searchDepth, 1);
-    if (searchDepth <= 0) return this.quiesce(chess, alpha, beta, 4, rawMoves);
+    if (searchDepth <= 0) return this.quiesce(chess, alpha, beta, 5, rawMoves);
     const f = this.features;
 
     if (
@@ -755,7 +773,7 @@ class Searcher {
         searchDepth === 1 &&
         staticEval + RAZOR_MARGIN <= alpha
       ) {
-        return this.quiesce(chess, alpha, beta, 4, rawMoves);
+        return this.quiesce(chess, alpha, beta, 5, rawMoves);
       }
       if (f.rfp && searchDepth <= 3) {
         if (staticEval - RFP_MARGIN * searchDepth >= beta) {
@@ -781,6 +799,7 @@ class Searcher {
             -beta + 1,
             ply + 1,
             false,
+            null,
           );
         } finally {
           this.nullDepth--;
@@ -792,8 +811,17 @@ class Searcher {
       }
     }
 
-    const ttMove = entry?.bestMove ? findUci(rawMoves, entry.bestMove) : null;
-    const moves = this.orderer.ordered(rawMoves, ply, turn, ttMove);
+    let ttMove = entry?.bestMove ? findUci(rawMoves, entry.bestMove) : null;
+    // Internal iterative deepening when we have no move hint.
+    if (!ttMove && !inCheck && searchDepth >= 6) {
+      this.alphabeta(chess, searchDepth - 2, alpha, beta, ply, false, prevMove);
+      entry = this.tt.probe(key);
+      if (entry?.bestMove) ttMove = findUci(rawMoves, entry.bestMove);
+    }
+    const board = rawBoard(chess);
+    const white = turn === "w";
+    const seeOf = (m: Move) => seeMove(board, m, white);
+    const moves = this.orderer.ordered(rawMoves, ply, turn, ttMove, prevMove, seeOf);
     const staticForFutility =
       !inCheck && searchDepth <= 3 ? evaluate(chess) : 0;
 
@@ -802,13 +830,13 @@ class Searcher {
     let flag: TTFlag = TTFlag.Upper;
     let moveIndex = 0;
     for (const m of moves) {
+      const quiet = !m.captured && !m.promotion;
       // Forward futility: quiet moves that cannot raise alpha at shallow depth.
       if (
         f.futility &&
         !inCheck &&
         searchDepth <= 3 &&
-        !m.captured &&
-        !m.promotion &&
+        quiet &&
         moveIndex > 0 &&
         staticForFutility + (FUTILITY_MARGIN[searchDepth] ?? 500) <= alpha
       ) {
@@ -816,14 +844,24 @@ class Searcher {
       }
       if (!this.tryPush(chess, m)) continue;
       const givesCheck = chess.isCheck();
-      const extension = f.checkExt && givesCheck && !inCheck ? 1 : 0;
+      let extension = f.checkExt && givesCheck && !inCheck ? 1 : 0;
+      // Recapture extension: reply on the same square.
+      if (
+        extension === 0 &&
+        prevMove &&
+        m.captured &&
+        m.to === prevMove.to &&
+        searchDepth <= 6
+      ) {
+        extension = 1;
+      }
       const childDepth = searchDepth - 1 + extension;
       let score: number;
       /** Only full-window / fail-high scores may update bestMove (not fail-low bounds). */
       let usable = true;
       if (moveIndex === 0) {
         // PVS: full window on the first (likely best) move.
-        score = -this.alphabeta(chess, childDepth, -beta, -alpha, ply + 1);
+        score = -this.alphabeta(chess, childDepth, -beta, -alpha, ply + 1, true, m);
       } else {
         // Late quiet non-checking moves are searched shallower first (LMR).
         let reduction = 0;
@@ -833,12 +871,12 @@ class Searcher {
           moveIndex >= LMR_FULL_MOVES &&
           !inCheck &&
           !givesCheck &&
-          !m.captured &&
-          !m.promotion &&
-          !this.orderer.isKiller(ply, m)
+          quiet &&
+          !this.orderer.isKiller(ply, m) &&
+          !this.orderer.isCounter(turn, prevMove, m)
         ) {
           reduction = Math.min(
-            1 + Math.floor(Math.log2(moveIndex + 1) * Math.log2(searchDepth) / 2.5),
+            1 + Math.floor((Math.log2(moveIndex + 1) * Math.log2(searchDepth)) / 2.2),
             searchDepth - 2,
           );
         }
@@ -849,12 +887,14 @@ class Searcher {
           -alpha - 1,
           -alpha,
           ply + 1,
+          true,
+          m,
         );
         if (reduction > 0 && score > alpha) {
-          score = -this.alphabeta(chess, childDepth, -alpha - 1, -alpha, ply + 1);
+          score = -this.alphabeta(chess, childDepth, -alpha - 1, -alpha, ply + 1, true, m);
         }
         if (score > alpha && score < beta) {
-          score = -this.alphabeta(chess, childDepth, -beta, -alpha, ply + 1);
+          score = -this.alphabeta(chess, childDepth, -beta, -alpha, ply + 1, true, m);
         } else if (score <= alpha) {
           // Fail-low: score is only an upper bound — do not treat as a new best.
           usable = false;
@@ -873,9 +913,10 @@ class Searcher {
       }
       if (usable && alpha >= beta) {
         flag = TTFlag.Lower;
-        if (!m.captured && !m.promotion) {
+        if (quiet) {
           this.orderer.updateKiller(ply, m);
           this.orderer.updateHistory(turn, m, searchDepth);
+          this.orderer.updateCounter(turn, prevMove, m);
         }
         break;
       }

@@ -721,7 +721,7 @@ export default function HomePage() {
               className={styles.depth}
               type="range"
               min={2}
-              max={16}
+              max={20}
               value={depth}
               onChange={(e) => setDepth(Number(e.target.value))}
             />

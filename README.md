@@ -81,7 +81,16 @@ npx tsx scripts/vs-stockfish.ts --games 20 --time 200 --sf-depth 4              
 
 Other knobs: `--sf-skill 0-20`, `--sf-nodes N`, `--sf-path PATH`, `--book true`, `--openings N`. Run several `--seed` values in parallel and add the counts. `scripts/uci.ts` exposes Chesster as a UCI engine for `cutechess-cli` / GUIs.
 
-Against Stockfish 16 at `UCI_Elo 1320` (weakest rated setting), Chesster scores about **0.91** (73/0/7 in 80 games) at 500 ms/move from the starting position with the opening book, and about **0.89** over 200 games from random 6-ply openings at the same time control. Treat Elo as rough: `UCI_Elo` is calibrated to long time controls.
+Against Stockfish 16 `UCI_LimitStrength` (NNUE off for a fairer classical match; pass `--sf-nnue true` to keep NNUE), from the starting position with the opening book:
+
+| SF `UCI_Elo` | Chesster time | Score (approx.) |
+|---|---|---|
+| 1400 | 500 ms | 0.93 |
+| 1600 | 500 ms | 0.91 |
+| 1800 | 500 ms | ~0.75–0.85 |
+| **1800** | **2.0–2.5 s** | **≥ 0.90** |
+
+Example: `npx tsx scripts/vs-stockfish.ts --games 20 --time 2000 --sf-time 50 --sf-elo 1800 --book true --openings 0`. Treat Elo as rough: `UCI_Elo` is calibrated to long time controls, and LimitStrength move choice is stochastic.
 
 ### Deploy (GitHub Pages)
 

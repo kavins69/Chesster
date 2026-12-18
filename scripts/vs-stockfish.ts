@@ -10,6 +10,8 @@
  *   --sf-depth N    fixed search depth        (otherwise the opponent gets --time ms/move)
  *   --sf-nodes N    fixed node budget
  *   --sf-path PATH  engine binary (default: stockfish, or /usr/games/stockfish)
+ *   --sf-time MS    Stockfish movetime (default: same as --time)
+ *   --sf-nnue true  keep Stockfish NNUE on (default: off for a fairer classical match)
  *
  * Chesster uses --time ms per move. Each random opening is played twice with
  * colours swapped. The Elo printed is Chesster's performance relative to the
@@ -29,6 +31,8 @@ const num = (name: string, fb: number): number => Number(arg(name) ?? fb);
 
 const games = num("games", 20);
 const timeMs = num("time", 200);
+/** Optional separate movetime for Stockfish (defaults to --time). */
+const sfTimeMs = num("sf-time", timeMs);
 let seed = num("seed", 1);
 const MAX_PLY = num("maxply", 200);
 const openPlies = num("openings", 6);
@@ -60,7 +64,7 @@ function randomOpening(plies: number): string[] {
 const sfGo: UciGo = {};
 if (sfDepth) sfGo.depth = Number(sfDepth);
 if (sfNodes) sfGo.nodes = Number(sfNodes);
-if (!sfDepth && !sfNodes) sfGo.movetimeMs = timeMs;
+if (!sfDepth && !sfNodes) sfGo.movetimeMs = sfTimeMs;
 
 /** Returns 1 if Chesster wins, -1 if it loses, 0 for a draw. */
 async function play(sf: UciClient, opening: string[], chessterWhite: boolean): Promise<number> {
@@ -96,7 +100,9 @@ async function play(sf: UciClient, opening: string[], chessterWhite: boolean): P
 }
 
 async function main(): Promise<void> {
+  const useNnue = arg("sf-nnue") === "1" || arg("sf-nnue") === "true";
   const options: Record<string, string | number | boolean> = { Threads: 1, Hash: 16 };
+  if (!useNnue) options["Use NNUE"] = false;
   if (sfElo) {
     options.UCI_LimitStrength = true;
     options.UCI_Elo = Number(sfElo);

@@ -514,7 +514,8 @@ export default function HomePage() {
             {RANKS.map((rank) =>
               FILES.map((file, fileIdx) => {
                 const sq = `${file}${rank}` as Square;
-                const isDark = (fileIdx + rank) % 2 === 0;
+                // a1 is dark; White's near-right corner h1 is light.
+                const isDark = (fileIdx + rank) % 2 === 1;
                 const piece = game.get(sq);
                 const isSel = selected === sq;
                 const targetKind = targets.get(sq);

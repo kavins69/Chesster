@@ -1,7 +1,7 @@
 "use client";
 
-import ChessApp from "@/components/ChessApp";
+import PublicPlay from "@/components/PublicPlay";
 
 export default function PlayPage() {
-  return <ChessApp mode="play" />;
+  return <PublicPlay />;
 }

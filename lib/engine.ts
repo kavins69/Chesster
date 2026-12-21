@@ -44,7 +44,7 @@ export type SuggestResult = {
 };
 
 export const MAX_DEPTH = 20;
-export const MAX_TIME_MS = 4000;
+export const MAX_TIME_MS = 600_000;
 export const DEFAULT_TIME_MS = 900;
 
 const PIECE_VALUES: Record<string, number> = {

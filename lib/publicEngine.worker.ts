@@ -1,7 +1,7 @@
 import { MAX_DEPTH, suggestMove } from "./engine";
 
-/** Public games stop a move search at 5 seconds, even if depth 20 is unfinished. */
-export const PUBLIC_TIME_MS = 5_000;
+/** Public games stop a move search at 3 seconds, even if depth 20 is unfinished. */
+export const PUBLIC_TIME_MS = 3_000;
 
 export type PublicEngineRequest = {
   id: number;

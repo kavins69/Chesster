@@ -2,10 +2,12 @@
   "name": "chesster",
   "version": "0.2.0",
   "private": true,
-  "description": "Chesster classical chess engine \u2014 web app + Python brain",
+  "description": "Chesster classical chess engine — web app + Python brain",
   "scripts": {
     "dev": "next dev -p 3456",
     "build": "next build",
+    "preview": "npm run build && wrangler dev",
+    "deploy": "npm run build && wrangler deploy",
     "start": "next start -p 3456",
     "lint": "next lint",
     "test:engine": "tsx --test tests/engine/*.test.ts"
@@ -21,6 +23,7 @@
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
     "tsx": "^4.23.16",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "wrangler": "4.176.1"
   }
 }

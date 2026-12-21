@@ -3,7 +3,8 @@
 Classical **alpha-beta** chess engine in pure Python, plus a playable in-browser web app.
 
 - **Repository:** https://github.com/kavins69/Chesster
-- **Live web app (GitHub Pages):** https://kavins69.github.io/Chesster/
+- **Live web app:** https://chesster.chilligamez.com/
+- **Admin:** https://chesster.chilligamez.com/admin/
 
 ## Features
 
@@ -63,6 +64,8 @@ npm install
 npm run dev
 # open http://127.0.0.1:3456
 ```
+
+Pushes to `main` build the static export and deploy it to Cloudflare Workers. The GitHub Actions workflow needs repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The token needs permission to edit Workers, and to attach the custom domain `chesster.chilligamez.com` on the `chilligamez.com` zone. Until that domain is attached, the same deploy is also available on the Worker's `workers.dev` URL.
 
 The public page (`/`) is the customer game: you play White, Chesster plays Black, and the page shows the board, whose turn it is, captured pieces, and the move list. Undo, resign, and new game are on that page. Search details, algorithm choice, FEN, and engine scores stay off the public page. The full control panel is at `/admin/` and asks for an admin sign-in. Default credentials are username `admin` and password `chesster`. Override the password hash at build time with `NEXT_PUBLIC_ADMIN_PASSWORD_SHA256`. The site is a static export, so this gate keeps casual visitors off the admin tools; it is not a server-side security boundary. The search runs in the browser (no Python required for the UI).
 

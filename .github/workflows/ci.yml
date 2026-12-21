@@ -45,6 +45,7 @@ jobs:
         run: npm run test:engine
 
       - name: Build static web app
-        env:
-          NEXT_PUBLIC_BASE_PATH: /Chesster
         run: npm run build
+
+      - name: Check Cloudflare Worker package
+        run: npx wrangler deploy --dry-run

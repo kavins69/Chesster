@@ -2,7 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Chess, type Move, type Square } from "chess.js";
-import { applyUciToChess, boardWithHistory, suggestMove } from "@/lib/engine";
+import { applyUciToChess, boardWithHistory } from "@/lib/engine";
+import type {
+  PublicEngineRequest,
+  PublicEngineResponse,
+} from "@/lib/publicEngine.worker";
 import {
   classifyTargets,
   kingSquare,
@@ -108,7 +112,20 @@ export default function PublicPlay() {
   const busyRef = useRef(false);
   const genRef = useRef(0);
   const historyRef = useRef(historyUci);
+  const workerRef = useRef<Worker | null>(null);
+  const requestIdRef = useRef(0);
   historyRef.current = historyUci;
+
+  useEffect(() => {
+    const worker = new Worker(
+      new URL("../lib/publicEngine.worker.ts", import.meta.url),
+    );
+    workerRef.current = worker;
+    return () => {
+      worker.terminate();
+      workerRef.current = null;
+    };
+  }, []);
 
   const game = useMemo(() => boardWithHistory(START_FEN, historyUci), [historyUci]);
 
@@ -189,12 +206,28 @@ export default function PublicPlay() {
     }
 
     try {
-      const data = suggestMove(START_FEN, {
-        depth: 6,
-        timeMs: 1800,
-        useBook: true,
-        algorithm: "alphabeta",
-        historyUci: snapshot,
+      const worker = workerRef.current;
+      if (!worker) {
+        setEngineError(true);
+        return;
+      }
+      const id = ++requestIdRef.current;
+      const data = await new Promise<PublicEngineResponse>((resolve, reject) => {
+        const onMessage = (event: MessageEvent<PublicEngineResponse>) => {
+          if (event.data.id !== id) return;
+          worker.removeEventListener("message", onMessage);
+          worker.removeEventListener("error", onError);
+          resolve(event.data);
+        };
+        const onError = () => {
+          worker.removeEventListener("message", onMessage);
+          worker.removeEventListener("error", onError);
+          reject(new Error("engine worker failed"));
+        };
+        worker.addEventListener("message", onMessage);
+        worker.addEventListener("error", onError);
+        const request: PublicEngineRequest = { id, historyUci: snapshot };
+        worker.postMessage(request);
       });
       if (gen !== genRef.current) return;
       if (!data.move) {
@@ -212,6 +245,8 @@ export default function PublicPlay() {
           ? [...prev, data.move as string]
           : prev,
       );
+    } catch {
+      if (gen === genRef.current) setEngineError(true);
     } finally {
       if (gen === genRef.current) {
         busyRef.current = false;

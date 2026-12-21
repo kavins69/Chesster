@@ -45,6 +45,4 @@ jobs:
         run: npm run test:engine
 
       - name: Build static web app
-        env:
-          NEXT_PUBLIC_BASE_PATH: /Chesster
         run: npm run build

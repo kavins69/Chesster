@@ -8,7 +8,7 @@ How Chesster chooses a move — from intuition to math to code.
 | [Mathematical examples](02-mathematical-examples.md) | Worked numbers (αβ, eval, SEE, pruning) |
 | [Architecture map](03-architecture.md) | How the pipeline maps onto `chesster/` and the web engine |
 
-**Live demo:** https://kavins69.github.io/Chesster/  
+**Live demo:** https://chesster.chilligamez.com/  
 **Repo:** https://github.com/kavins69/Chesster
 
 ---

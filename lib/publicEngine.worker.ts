@@ -1,4 +1,7 @@
-import { MAX_DEPTH, MAX_TIME_MS, suggestMove } from "./engine";
+import { MAX_DEPTH, suggestMove } from "./engine";
+
+/** Public games stop a move search at 5 seconds, even if depth 20 is unfinished. */
+export const PUBLIC_TIME_MS = 5_000;
 
 export type PublicEngineRequest = {
   id: number;
@@ -17,7 +20,7 @@ self.onmessage = (event: MessageEvent<PublicEngineRequest>) => {
   try {
     const result = suggestMove(START_FEN, {
       depth: MAX_DEPTH,
-      timeMs: MAX_TIME_MS,
+      timeMs: PUBLIC_TIME_MS,
       useBook: true,
       algorithm: "alphabeta",
       historyUci,

@@ -114,6 +114,21 @@ export default function PublicPlay() {
   const historyRef = useRef(historyUci);
   const workerRef = useRef<Worker | null>(null);
   const requestIdRef = useRef(0);
+  const dragRef = useRef<{
+    from: Square;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
+  const ignoreClickRef = useRef(false);
+  const [dragGhost, setDragGhost] = useState<{
+    piece: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [draggingFrom, setDraggingFrom] = useState<Square | null>(null);
+  const [dropSquare, setDropSquare] = useState<Square | null>(null);
   historyRef.current = historyUci;
 
   useEffect(() => {
@@ -263,7 +278,103 @@ export default function PublicPlay() {
     return () => window.clearTimeout(t);
   }, [game, historyUci, reply, resigned]);
 
+  const clearDrag = () => {
+    dragRef.current = null;
+    setDragGhost(null);
+    setDraggingFrom(null);
+    setDropSquare(null);
+  };
+
+  const squareFromPoint = (x: number, y: number): Square | null => {
+    const node = document.elementFromPoint(x, y);
+    const cell = node instanceof Element ? node.closest("[data-square]") : null;
+    const sq = cell?.getAttribute("data-square");
+    return sq ? (sq as Square) : null;
+  };
+
+  const tryDragMove = (from: Square, to: Square) => {
+    if (from === to) {
+      setSelected(from);
+      return;
+    }
+    const board = boardWithHistory(START_FEN, historyRef.current);
+    const legal = board
+      .moves({ square: from, verbose: true })
+      .some((move) => move.to === to);
+    if (legal) {
+      if (needsPromotion(board, from, to)) {
+        setSelected(from);
+        setPendingPromo({ from, to });
+        return;
+      }
+      commitPlayerMove(from, to);
+      return;
+    }
+    const piece = board.get(to);
+    if (piece && piece.color === "w" && board.turn() === "w") setSelected(to);
+    else setSelected(null);
+  };
+
+  const onSquarePointerDown = (
+    sq: Square,
+    event: React.PointerEvent<HTMLButtonElement>,
+  ) => {
+    if (!yourTurn || pendingPromo || event.button !== 0) return;
+    const piece = game.get(sq);
+    if (!piece || piece.color !== "w") return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragRef.current = {
+      from: sq,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false,
+    };
+  };
+
+  const onBoardPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const dx = event.clientX - drag.startX;
+    const dy = event.clientY - drag.startY;
+    if (!drag.moved && Math.hypot(dx, dy) < 6) return;
+    drag.moved = true;
+    const piece = game.get(drag.from);
+    if (!piece) return;
+    setSelected(drag.from);
+    setDraggingFrom(drag.from);
+    setDragGhost({
+      piece: UNICODE[`w${piece.type.toUpperCase()}`],
+      x: event.clientX,
+      y: event.clientY,
+    });
+    setDropSquare(squareFromPoint(event.clientX, event.clientY));
+  };
+
+  const onBoardPointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const moved = drag.moved;
+    const from = drag.from;
+    clearDrag();
+    if (!moved) return;
+    ignoreClickRef.current = true;
+    window.setTimeout(() => {
+      ignoreClickRef.current = false;
+    }, 0);
+    const to = squareFromPoint(event.clientX, event.clientY);
+    if (!to) {
+      setSelected(from);
+      return;
+    }
+    tryDragMove(from, to);
+  };
+
   const onSquareClick = (sq: Square) => {
+    if (ignoreClickRef.current) {
+      ignoreClickRef.current = false;
+      return;
+    }
     if (!yourTurn || pendingPromo) return;
     const piece = game.get(sq);
 
@@ -298,6 +409,7 @@ export default function PublicPlay() {
     setPendingPromo(null);
     setResigned(false);
     setEngineError(false);
+    clearDrag();
   };
 
   const undo = () => {
@@ -311,6 +423,7 @@ export default function PublicPlay() {
     setSelected(null);
     setPendingPromo(null);
     setEngineError(false);
+    clearDrag();
   };
 
   const resign = () => {
@@ -392,6 +505,13 @@ export default function PublicPlay() {
                 .join(" ")}
               role="grid"
               aria-label="Chessboard"
+              onPointerMove={onBoardPointerMove}
+              onPointerUp={onBoardPointerUp}
+              onPointerCancel={() => {
+                const from = dragRef.current?.from ?? null;
+                clearDrag();
+                if (from) setSelected(from);
+              }}
             >
               {RANKS.map((rank) =>
                 FILES.map((file, fileIdx) => {
@@ -424,17 +544,25 @@ export default function PublicPlay() {
                         isLast ? styles.last : "",
                         isLastCaptureTo ? styles.lastCapture : "",
                         isMateSq ? styles.inCheckMate : isCheckSq ? styles.inCheck : "",
+                        dropSquare === sq && draggingFrom && targets.has(sq)
+                          ? styles.dropTarget
+                          : "",
                       ]
                         .filter(Boolean)
                         .join(" ")}
+                      data-square={sq}
+                      onPointerDown={(event) => onSquarePointerDown(sq, event)}
                       onClick={() => onSquareClick(sq)}
                       aria-label={sq}
                     >
                       {piece ? (
                         <span
-                          className={
-                            piece.color === "w" ? styles.whitePiece : styles.blackPiece
-                          }
+                          className={[
+                            piece.color === "w" ? styles.whitePiece : styles.blackPiece,
+                            draggingFrom === sq ? styles.draggingPiece : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" ")}
                         >
                           {UNICODE[`${piece.color}${piece.type.toUpperCase()}`]}
                         </span>
@@ -470,6 +598,15 @@ export default function PublicPlay() {
                   Cancel
                 </button>
               </div>
+            ) : null}
+            {dragGhost ? (
+              <span
+                className={`${styles.whitePiece} ${styles.dragGhost}`}
+                style={{ left: dragGhost.x, top: dragGhost.y }}
+                aria-hidden="true"
+              >
+                {dragGhost.piece}
+              </span>
             ) : null}
           </div>
 
@@ -516,7 +653,9 @@ export default function PublicPlay() {
             )}
           </div>
 
-          <p className={styles.hint}>Tap a piece, then tap the square it should go to.</p>
+          <p className={styles.hint}>
+            Drag a piece to its square, or tap the piece and then the square.
+          </p>
         </aside>
       </section>
 

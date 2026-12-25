@@ -133,8 +133,10 @@
 }
 
 .takenLight {
-  color: #fffaf0;
-  text-shadow: 0 1px 0 #000;
+  color: #fff8ea;
+  -webkit-text-stroke: 1px #1c140c;
+  paint-order: stroke fill;
+  text-shadow: none;
 }
 
 .takenDark {
@@ -347,21 +349,10 @@
 }
 
 .whitePiece {
-  color: #1c140c;
+  color: #fff8ea;
+  -webkit-text-stroke: 1.5px #1c140c;
+  paint-order: stroke fill;
   text-shadow: none;
-}
-
-.whitePiece::before {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 54%;
-  width: 0.78em;
-  height: 0.78em;
-  transform: translate(-50%, -50%);
-  background: #fff8ea;
-  border-radius: 42%;
-  z-index: -1;
 }
 
 .blackPiece {
@@ -422,7 +413,9 @@
   border: 0;
   border-radius: 12px;
   background: #f0d9b5;
-  color: #1a2418;
+  color: #fff8ea;
+  -webkit-text-stroke: 1.5px #1c140c;
+  paint-order: stroke fill;
   font-size: 2rem;
   cursor: pointer;
 }

@@ -6,10 +6,12 @@
   --forest: #2f5d3a;
   --forest-deep: #1e3d28;
   --brass: #b08d4a;
-  --brass-bright: #d4b36a;
+  --brass-bright: #ffe08a;
   --light-sq: #f0d9b5;
   --dark-sq: #b58863;
-  --mark-last: rgba(235, 197, 74, 0.72);
+  --mark-last: #f6d15a;
+  --mark-last-light: #e0a31c;
+  --mark-last-dark: #f6d15a;
   --mark-select: rgba(20, 85, 30, 0.55);
   --mark-hint: rgba(36, 130, 78, 0.55);
   --mark-quiet: rgba(20, 24, 18, 0.48);

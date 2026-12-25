@@ -22,7 +22,7 @@
   font-size: 0.78rem;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: #d4b36a;
+  color: #f3dc96;
 }
 
 .brand {
@@ -98,8 +98,8 @@
 }
 
 .seatActive {
-  border-color: rgba(212, 179, 106, 0.7);
-  box-shadow: 0 0 0 1px rgba(212, 179, 106, 0.25);
+  border-color: #f3dc96;
+  box-shadow: 0 0 0 2px rgba(243, 220, 150, 0.45);
 }
 
 .seatName {
@@ -148,7 +148,7 @@
   margin-left: 0.35rem;
   font-size: 0.95rem;
   font-weight: 700;
-  color: #d4b36a;
+  color: #f3dc96;
 }
 
 .boardWrap {
@@ -171,7 +171,7 @@
 .thinking {
   box-shadow:
     0 24px 50px rgba(0, 0, 0, 0.38),
-    0 0 0 3px rgba(212, 179, 106, 0.55);
+    0 0 0 3px #f3dc96;
 }
 
 .boardCheck {
@@ -201,8 +201,8 @@
 }
 
 .square:focus-visible {
-  outline: 2px solid #d4b36a;
-  outline-offset: -2px;
+  outline: 3px solid #ffe08a;
+  outline-offset: -3px;
   z-index: 2;
 }
 
@@ -228,16 +228,36 @@
 }
 
 .selected {
-  box-shadow: inset 0 0 0 3px #d4b36a;
   z-index: 1;
 }
 
+.selected::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+  box-shadow:
+    inset 0 0 0 5px #ffe08a,
+    inset 0 0 0 8px #1c140a;
+}
+
 .last:not(.inCheck):not(.inCheckMate):not(.selected)::before {
-  background: rgba(235, 197, 74, 0.72);
+  background: #f6d15a;
+}
+
+.light.last:not(.inCheck):not(.inCheckMate):not(.selected)::before {
+  background: #e0a31c;
+  box-shadow: inset 0 0 0 2px rgba(92, 52, 8, 0.4);
+}
+
+.dark.last:not(.inCheck):not(.inCheckMate):not(.selected)::before {
+  background: #f6d15a;
+  box-shadow: inset 0 0 0 2px rgba(255, 244, 196, 0.85);
 }
 
 .lastCapture:not(.inCheck):not(.inCheckMate):not(.selected)::before {
-  background: rgba(230, 140, 60, 0.72);
+  background: #ef8a2e;
 }
 
 .targetQuiet::after {
@@ -248,10 +268,15 @@
   width: 28%;
   height: 28%;
   border-radius: 50%;
-  background: rgba(20, 24, 18, 0.48);
+  background: rgba(20, 24, 18, 0.62);
   transform: translate(-50%, -50%);
   z-index: 1;
   pointer-events: none;
+}
+
+.dark.targetQuiet::after {
+  background: #fff6dc;
+  box-shadow: 0 0 0 2px rgba(28, 20, 10, 0.7);
 }
 
 .targetCapture::after {
@@ -322,25 +347,41 @@
 }
 
 .whitePiece {
-  color: #fffdf6;
-  text-shadow:
-    0 1px 0 #1a2418,
-    0 0 1px #1a2418;
+  color: #1c140c;
+  text-shadow: none;
+}
+
+.whitePiece::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 54%;
+  width: 0.78em;
+  height: 0.78em;
+  transform: translate(-50%, -50%);
+  background: #fff8ea;
+  border-radius: 42%;
+  z-index: -1;
 }
 
 .blackPiece {
-  color: #111611;
-  text-shadow: 0 0 1px rgba(255, 255, 255, 0.35);
+  color: #141814;
+  text-shadow: 0 0 1px rgba(255, 248, 234, 0.85);
 }
 
 .coordRank,
 .coordFile {
   position: absolute;
-  font-size: 0.58rem;
+  font-size: 0.62rem;
   font-weight: 700;
-  opacity: 0.55;
+  opacity: 0.9;
   pointer-events: none;
   color: #3a2a1c;
+}
+
+.dark .coordRank,
+.dark .coordFile {
+  color: #fff4d2;
 }
 
 .coordRank {
@@ -416,7 +457,7 @@
   margin: 0 0 0.45rem;
   font-family: var(--font-display);
   font-size: 1.05rem;
-  color: #d4b36a;
+  color: #f3dc96;
 }
 
 .moves {
@@ -466,7 +507,7 @@
 }
 
 .foot a:hover {
-  color: #d4b36a;
+  color: #f3dc96;
 }
 
 @media (max-width: 860px) {

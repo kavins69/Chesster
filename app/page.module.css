@@ -183,8 +183,18 @@
 }
 
 .selected {
-  box-shadow: inset 0 0 0 3px var(--brass-bright);
   z-index: 1;
+}
+
+.selected::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+  box-shadow:
+    inset 0 0 0 5px var(--brass-bright),
+    inset 0 0 0 8px #1c140a;
 }
 
 /* Quiet legal move — classic center dot */
@@ -196,10 +206,15 @@
   width: 28%;
   height: 28%;
   border-radius: 50%;
-  background: var(--mark-quiet);
+  background: rgba(20, 24, 18, 0.62);
   transform: translate(-50%, -50%);
   z-index: 1;
   pointer-events: none;
+}
+
+.dark.targetQuiet::after {
+  background: #fff6dc;
+  box-shadow: 0 0 0 2px rgba(28, 20, 10, 0.7);
 }
 
 /* Capture — classic ring around the piece */
@@ -264,13 +279,23 @@
   content: "";
   position: absolute;
   inset: 0;
-  background: var(--mark-last);
+  background: var(--mark-last-dark);
   pointer-events: none;
   z-index: 0;
 }
 
+.light.last:not(.inCheck):not(.inCheckMate):not(.selected):not(.hint)::before {
+  background: var(--mark-last-light);
+  box-shadow: inset 0 0 0 2px rgba(92, 52, 8, 0.4);
+}
+
+.dark.last:not(.inCheck):not(.inCheckMate):not(.selected):not(.hint)::before {
+  background: var(--mark-last-dark);
+  box-shadow: inset 0 0 0 2px rgba(255, 244, 196, 0.85);
+}
+
 .lastCapture:not(.inCheck):not(.inCheckMate):not(.selected):not(.hint)::before {
-  background: rgba(230, 140, 60, 0.72);
+  background: #ef8a2e;
 }
 
 /* Engine hint — green wash (wins over last-move tint) */
@@ -322,19 +347,29 @@
 }
 
 .whitePiece {
-  color: #fffdf6;
-  text-shadow:
-    0 1px 0 #1a2418,
-    0 0 1px #1a2418,
-    0 0 2px rgba(0, 0, 0, 0.35);
-  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.3));
+  color: #1c140c;
+  text-shadow: none;
+  filter: none;
   animation: settle 220ms ease-out;
 }
 
+.whitePiece::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 54%;
+  width: 0.78em;
+  height: 0.78em;
+  transform: translate(-50%, -50%);
+  background: #fff8ea;
+  border-radius: 42%;
+  z-index: -1;
+}
+
 .blackPiece {
-  color: #111611;
-  text-shadow: 0 0 1px rgba(255, 255, 255, 0.35);
-  filter: drop-shadow(0 1px 1px rgba(255, 255, 255, 0.2));
+  color: #141814;
+  text-shadow: 0 0 1px rgba(255, 248, 234, 0.85);
+  filter: none;
   animation: settle 220ms ease-out;
 }
 
@@ -350,9 +385,15 @@
 .coordFile {
   position: absolute;
   font-size: 0.62rem;
-  font-weight: 600;
-  opacity: 0.55;
+  font-weight: 700;
+  opacity: 0.9;
   pointer-events: none;
+  color: #3a2a1c;
+}
+
+.dark .coordRank,
+.dark .coordFile {
+  color: #fff4d2;
 }
 
 .coordRank {
@@ -490,7 +531,8 @@
 
 .swatchLast {
   border-radius: 1px;
-  background: var(--mark-last);
+  background: var(--mark-last-dark);
+  box-shadow: inset 0 0 0 1px rgba(92, 52, 8, 0.45);
 }
 
 .swatchSelect {

@@ -47,12 +47,12 @@ function drawStatus(board: Chess): string {
 const FILES = ["a", "b", "c", "d", "e", "f", "g", "h"] as const;
 const RANKS = [8, 7, 6, 5, 4, 3, 2, 1] as const;
 const UNICODE: Record<string, string> = {
-  wK: "♔",
-  wQ: "♕",
-  wR: "♖",
-  wB: "♗",
-  wN: "♘",
-  wP: "♙",
+  wK: "♚",
+  wQ: "♛",
+  wR: "♜",
+  wB: "♝",
+  wN: "♞",
+  wP: "♟",
   bK: "♚",
   bQ: "♛",
   bR: "♜",

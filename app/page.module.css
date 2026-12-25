@@ -159,9 +159,13 @@
 }
 
 .square:focus-visible {
-  outline: 2px solid var(--brass-bright);
-  outline-offset: -2px;
+  outline: 3px solid #1a120c;
+  outline-offset: -3px;
   z-index: 2;
+}
+
+.dark:focus-visible {
+  outline-color: #fffdf8;
 }
 
 .light {
@@ -193,8 +197,9 @@
   pointer-events: none;
   z-index: 3;
   box-shadow:
-    inset 0 0 0 5px var(--brass-bright),
-    inset 0 0 0 8px #1c140a;
+    inset 0 0 0 3px #1a120c,
+    inset 0 0 0 7px var(--brass-bright),
+    inset 0 0 0 9px #1a120c;
 }
 
 /* Quiet legal move — classic center dot */
@@ -203,18 +208,18 @@
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 28%;
-  height: 28%;
+  width: 32%;
+  height: 32%;
   border-radius: 50%;
-  background: rgba(20, 24, 18, 0.62);
+  background: var(--mark-quiet);
   transform: translate(-50%, -50%);
   z-index: 1;
   pointer-events: none;
 }
 
 .dark.targetQuiet::after {
-  background: #fff6dc;
-  box-shadow: 0 0 0 2px rgba(28, 20, 10, 0.7);
+  background: #fffdf8;
+  box-shadow: 0 0 0 2px #1a120c;
 }
 
 /* Capture — classic ring around the piece */
@@ -227,6 +232,11 @@
   box-sizing: border-box;
   z-index: 1;
   pointer-events: none;
+}
+
+.dark.targetCapture::after {
+  border-color: #fffdf8;
+  box-shadow: 0 0 0 2px #1a120c, inset 0 0 0 2px #1a120c;
 }
 
 /* Castling — brass diamond + soft gold wash */
@@ -246,11 +256,16 @@
   left: 50%;
   width: 30%;
   height: 30%;
-  background: var(--brass);
-  box-shadow: 0 0 0 2px rgba(255, 248, 220, 0.55);
+  background: #f0c14a;
+  box-shadow: 0 0 0 2px #1a120c;
   transform: translate(-50%, -50%) rotate(45deg);
   z-index: 1;
   pointer-events: none;
+}
+
+.dark.targetCastle::after {
+  background: #ffe566;
+  box-shadow: 0 0 0 2px #1a120c, 0 0 0 4px #fffdf8;
 }
 
 /* En passant — dashed capture ring + tint */
@@ -268,10 +283,14 @@
   position: absolute;
   inset: 8%;
   border-radius: 50%;
-  border: 3px dashed rgba(180, 40, 30, 0.8);
+  border: 3px dashed #8e1c14;
   box-sizing: border-box;
   z-index: 1;
   pointer-events: none;
+}
+
+.dark.targetEp::after {
+  border-color: #ffd2c8;
 }
 
 /* Last move — classic amber wash */
@@ -286,16 +305,17 @@
 
 .light.last:not(.inCheck):not(.inCheckMate):not(.selected):not(.hint)::before {
   background: var(--mark-last-light);
-  box-shadow: inset 0 0 0 2px rgba(92, 52, 8, 0.4);
+  box-shadow: inset 0 0 0 2px #3a2208;
 }
 
 .dark.last:not(.inCheck):not(.inCheckMate):not(.selected):not(.hint)::before {
   background: var(--mark-last-dark);
-  box-shadow: inset 0 0 0 2px rgba(255, 244, 196, 0.85);
+  box-shadow: inset 0 0 0 2px #3a2208;
 }
 
 .lastCapture:not(.inCheck):not(.inCheckMate):not(.selected):not(.hint)::before {
   background: #ef8a2e;
+  box-shadow: inset 0 0 0 2px #3a2208;
 }
 
 /* Engine hint — green wash (wins over last-move tint) */
@@ -347,8 +367,8 @@
 }
 
 .whitePiece {
-  color: #fff8ea;
-  -webkit-text-stroke: 1.5px #1c140c;
+  color: var(--piece-white);
+  -webkit-text-stroke: 2px var(--piece-white-stroke);
   paint-order: stroke fill;
   text-shadow: none;
   filter: none;
@@ -356,8 +376,10 @@
 }
 
 .blackPiece {
-  color: #141814;
-  text-shadow: 0 0 1px rgba(255, 248, 234, 0.85);
+  color: var(--piece-black);
+  text-shadow:
+    0 0 1px #fffdf8,
+    0 0 2px rgba(255, 253, 248, 0.7);
   filter: none;
   animation: settle 220ms ease-out;
 }
@@ -373,16 +395,16 @@
 .coordRank,
 .coordFile {
   position: absolute;
-  font-size: 0.62rem;
-  font-weight: 700;
-  opacity: 0.9;
+  font-size: 0.74rem;
+  font-weight: 800;
+  opacity: 1;
   pointer-events: none;
-  color: #3a2a1c;
+  color: var(--coord-light);
 }
 
 .dark .coordRank,
 .dark .coordFile {
-  color: #fff4d2;
+  color: var(--coord-dark);
 }
 
 .coordRank {
@@ -851,7 +873,7 @@
 
   .coordRank,
   .coordFile {
-    font-size: 0.5rem;
+    font-size: 0.64rem;
   }
 
   .status {
